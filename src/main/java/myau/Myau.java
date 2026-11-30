@@ -44,6 +44,7 @@ public class Myau {
     }
 
     public void init() {
+        ConfigManager.beginStartup();
         long t0 = System.currentTimeMillis();
 
         rotationManager = new RotationManager();
@@ -255,8 +256,7 @@ public class Myau {
 
         // 🚀 延迟加载配置：不触发 onEnabled()，进服后才唤醒模块
         // Starts from the config used last time (falls back to default).
-        ConfigManager.loadDeferred(ConfigManager.init());
-        ConfigManager.ready();
+        ConfigManager.loadStartup();
         myau.ui.glass.MenuBackdrop.migrateDefault();
         if (friendManager.file.exists()) {
             friendManager.load();

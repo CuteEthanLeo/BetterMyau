@@ -680,8 +680,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             }
             float bw = (w - gap * 2) / 3f;
             button(saveTouch, "Save", x, y, bw, () -> {
-                ConfigManager.saveCurrent();
-                UiSound.SUCCESS.play();
+                (ConfigManager.saveCurrent() ? UiSound.SUCCESS : UiSound.ERROR).play();
             });
             button(newTouch, "New", x + bw + gap, y, bw, () -> beginEdit(newKey, "", this::createNamed));
             button(folderTouch, "Folder", x + (bw + gap) * 2, y, bw, this::openFolder);
@@ -722,7 +721,10 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             String name = Config.sanitize(typed);
             // Nothing usable was typed (sanitize falls back to "default"): refuse rather than overwrite it.
             if (name.equals("default") && !typed.equalsIgnoreCase("default")) throw new IllegalArgumentException("invalid config name");
-            ConfigManager.save(name);
+            if (!ConfigManager.save(name)) {
+                UiSound.ERROR.play();
+                return;
+            }
             refresh(true);
             UiSound.SUCCESS.play();
         }
@@ -809,8 +811,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
                         }
                     } else {
                         armedDelete = null;
-                        ConfigManager.load(entry.name);
-                        UiSound.SELECT.play();
+                        (ConfigManager.load(entry.name) ? UiSound.SELECT : UiSound.ERROR).play();
                     }
                 } else if (button == 1) {
                     if (entry.name.equals(ConfigManager.current())) {

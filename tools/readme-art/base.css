@@ -1,0 +1,29 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body {
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  color: #f3f4f7;
+  background: #07090d;
+  position: relative;
+}
+/* aurora backdrop, accent and its neighbours on the colour wheel */
+.sky { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(120% 90% at 50% 110%, #0d1320 0%, #07090d 60%); }
+.sky i { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .55; }
+.sky .a { width: 760px; height: 520px; left: -120px; top: -160px; background: #3b6cff; }
+.sky .b { width: 640px; height: 480px; right: -80px; top: -120px; background: #8a5cff; opacity: .45; }
+.sky .c { width: 820px; height: 420px; left: 30%; bottom: -260px; background: #22d3c5; opacity: .32; }
+.grain { position: absolute; inset: 0; opacity: .06;
+  background-image: repeating-linear-gradient(0deg, #fff 0 1px, transparent 1px 3px); mix-blend-mode: overlay; }
+.glass {
+  position: relative;
+  background: linear-gradient(180deg, rgba(35,39,47,.46), rgba(21,24,29,.62));
+  backdrop-filter: blur(28px) saturate(1.22);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.30), inset 0 0 0 1px rgba(255,255,255,.08), 0 24px 60px rgba(0,0,0,.45);
+}
+.muted { color: #a7adba; }
+.faint { color: #767d8b; }
+.chip { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; font-size: 19px;
+  background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); color: #dfe3ea; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #6f9bff; box-shadow: 0 0 10px #6f9bff; }
+.accent { background: linear-gradient(90deg, #8fb0ff, #b99bff 55%, #6fe3d6); -webkit-background-clip: text; color: transparent; }

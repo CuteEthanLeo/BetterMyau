@@ -170,6 +170,8 @@ public final class InjectBuilder {
         sb.append("  \"required\": true,\n");
         sb.append("  \"minVersion\": \"0.7\",\n");
         sb.append("  \"package\": \"myau.mixin\",\n");
+        // 只负责 shouldApplyMixin（OptiFine 专属 Mixin 没装 OptiFine 时不套用），不扫描 Mixin 列表。
+        sb.append("  \"plugin\": \"myau.inject.InjectMixinPlugin\",\n");
         sb.append("  \"compatibilityLevel\": \"JAVA_8\",\n");
         sb.append("  \"refmap\": \"").append(refmapName).append("\",\n");
         sb.append("  \"mixins\": [\n");

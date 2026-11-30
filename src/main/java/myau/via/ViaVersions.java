@@ -44,6 +44,45 @@ public final class ViaVersions {
         }
     }
 
+    /**
+     * The translation chain from 1.8 to {@code version}, as "1.8 -> 1.9 -> ... -> target".
+     *
+     * <p>Built from the same {@code getProtocolPath} that decides whether to translate at all, so a
+     * log line produced by this cannot disagree with the decision that was actually made. When the
+     * path is missing the reason matters - a version the client can select but not reach means
+     * add-ons loaded without registering their protocols - so the absences are spelled out instead of
+     * being reported as a bare null.</p>
+     */
+    public static String describePath(ProtocolVersion version) {
+        if (version == null) return "-";
+        if (version.equals(nativeVersion())) return "native";
+        try {
+            java.util.List<com.viaversion.viaversion.api.protocol.ProtocolPathEntry> path =
+                    Via.getManager().getProtocolManager().getProtocolPath(nativeVersion(), version);
+            if (path == null) {
+                return "NO PATH (via state "
+                        + (Via.getManager().isInitialized() ? "initialized" : "not initialized")
+                        + ", backends registered: " + backendCount() + ")";
+            }
+            StringBuilder out = new StringBuilder(nativeVersion().getName());
+            for (com.viaversion.viaversion.api.protocol.ProtocolPathEntry entry : path) {
+                out.append(" -> ").append(entry.outputProtocolVersion().getName());
+            }
+            return out.toString();
+        } catch (Throwable t) {
+            return "path lookup failed: " + t;
+        }
+    }
+
+    /** How many protocols are registered as backends; 0 means the add-ons never loaded. */
+    private static int backendCount() {
+        try {
+            return Via.getManager().getProtocolManager().getProtocols().size();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
     /** A stored choice (version name) as a version, or null when it is not one ViaVersion knows. */
     public static ProtocolVersion parse(String name) {
         if (name == null || name.isEmpty()) return null;

@@ -63,6 +63,167 @@ public final class ViaHooks {
 
     // ------------------------------------------------------------------ startup
 
+    public static void onClientTickEnd() {
+        if (disabled != null) return;
+        try {
+            ViaClient.onClientTickEnd();
+        } catch (Throwable t) {
+            failed("结束客户端 tick", t);
+        }
+    }
+
+    public static int nativeReminderTicks(int original) {
+        if (disabled != null) return original;
+        try { return ViaClient.nativeReminderTicks(original); }
+        catch (Throwable failure) { failed("读取移动心跳间隔", failure); return original; }
+    }
+
+    public static double nativePositionThreshold(double original) {
+        if (disabled != null) return original;
+        try { return ViaClient.nativePositionThreshold(original); }
+        catch (Throwable failure) { failed("读取移动发包阈值", failure); return original; }
+    }
+
+    public static boolean usesModernCollisionShapes() {
+        if (disabled != null) return false;
+        try { return ViaClient.usesModernCollisionShapes(); }
+        catch (Throwable failure) { failed("读取现代碰撞兼容状态", failure); return false; }
+    }
+
+    public static int nativeMovementPhysicsMode(net.minecraft.entity.EntityLivingBase entity) {
+        if (disabled != null) return 0;
+        try {
+            if (net.minecraft.client.Minecraft.getMinecraft().thePlayer != entity) return 0;
+            return ViaClient.nativeMovementPhysicsMode();
+        } catch (Throwable failure) { failed("读取现代移动兼容状态", failure); return 0; }
+    }
+
+    public static boolean nativeModernTerrainPhysics(net.minecraft.entity.EntityLivingBase entity) {
+        if (disabled != null) return false;
+        try {
+            net.minecraft.client.entity.EntityPlayerSP player = net.minecraft.client.Minecraft.getMinecraft().thePlayer;
+            return player != null && player == entity && !player.capabilities.isFlying && !player.isRiding()
+                    && ViaClient.usesModernTerrainPhysics();
+        } catch (Throwable failure) { failed("读取地形与流体兼容状态", failure); return false; }
+    }
+
+    public static boolean nativeSneakSlowdown(net.minecraft.util.MovementInput input,
+                                              boolean previousSneak, boolean currentSneak) {
+        if (disabled != null) return currentSneak;
+        try {
+            net.minecraft.client.entity.EntityPlayerSP player = net.minecraft.client.Minecraft.getMinecraft().thePlayer;
+            if (player == null || player.movementInput != input || player.isRiding()) return currentSneak;
+            // Since 1.14 a flying player does not crouch, so holding sneak to descend does not slow.
+            if (player.capabilities.isFlying) return currentSneak && !ViaClient.usesModernSneakTiming();
+            Boolean modernSlow = ViaModernSwimmingState.slowInput(player);
+            if (modernSlow != null) return modernSlow;
+            return ViaClient.usesModernSneakTiming() ? previousSneak : currentSneak;
+        } catch (Throwable failure) { failed("同步现代蹲伏减速时序", failure); return currentSneak; }
+    }
+
+    public static void onNativePlayerTick(net.minecraft.client.entity.EntityPlayerSP player) {
+        if (disabled != null) return;
+        try {
+            net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getMinecraft();
+            if (minecraft.thePlayer != player) return;
+            net.minecraft.client.settings.GameSettings keys = minecraft.gameSettings;
+            // Modern Input contains the seven held controls, including opposite keys and the
+            // sprint key itself. It is not a reconstruction from velocity or sprinting state.
+            int flags = (keys.keyBindForward.isKeyDown() ? 1 : 0)
+                    | (keys.keyBindBack.isKeyDown() ? 2 : 0)
+                    | (keys.keyBindLeft.isKeyDown() ? 4 : 0)
+                    | (keys.keyBindRight.isKeyDown() ? 8 : 0)
+                    | (keys.keyBindJump.isKeyDown() ? 16 : 0)
+                    | (keys.keyBindSneak.isKeyDown() ? 32 : 0)
+                    | (keys.keyBindSprint.isKeyDown() ? 64 : 0);
+            ViaClient.captureNativeInput(flags, player, player.isCollidedHorizontally);
+        } catch (Throwable failure) { failed("同步原生玩家输入", failure); }
+    }
+
+    public static void onNativeUseItem(net.minecraft.entity.player.EntityPlayer player) {
+        if (disabled != null) return;
+        try {
+            net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getMinecraft();
+            if (!minecraft.isCallingFromMinecraftThread() || minecraft.thePlayer != player) return;
+            // Copy values now; the event-loop callback must not read a later game tick's view.
+            ViaClient.captureNativeUseRotation(player.rotationYaw, player.rotationPitch);
+        } catch (Throwable failure) { failed("同步右键交互视角", failure); }
+    }
+
+    /** Local-only interaction state must not survive a change of connection or player. */
+    public static Object nativeInteractionSessionIdentity(net.minecraft.entity.player.EntityPlayer player) {
+        if (disabled != null || player == null) return null;
+        try {
+            net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getMinecraft();
+            if (minecraft.thePlayer != player || !minecraft.isCallingFromMinecraftThread()) return null;
+            return ViaClient.nativeInteractionSessionIdentity();
+        } catch (Throwable failure) { failed("读取现代交互兼容状态", failure); return null; }
+    }
+
+    public static boolean nativeModernInteractionPackets(net.minecraft.client.entity.EntityPlayerSP player) {
+        return nativeInteractionSessionIdentity(player) != null;
+    }
+
+    public static void onNativeAttack(net.minecraft.entity.player.EntityPlayer player) {
+        if (nativeInteractionSessionIdentity(player) == null) return;
+        try { ViaClient.finishNativeAttack(); }
+        catch (Throwable failure) { failed("同步普通攻击挥手顺序", failure); }
+    }
+
+    /**
+     * Whether using an item keeps the player from starting to sprint. Plain 1.8: always while an
+     * item is in use. On a translated connection the newer rules apply (a spear does not).
+     */
+    public static boolean usingPreventsSprint(net.minecraft.client.entity.EntityPlayerSP player) {
+        if (!player.isUsingItem()) return false;
+        if (disabled != null) return true;
+        try {
+            boolean selected = nativeInteractionSessionIdentity(player) != null
+                    || ViaOffhandState.using(player) && ViaOffhandBridge.sessionIdentity() != null;
+            return !selected || !ViaModernItemUsePhysics.canSprint(player.getItemInUse());
+        } catch (Throwable failure) { failed("判断使用物品时能否疾跑", failure); return true; }
+    }
+
+    /** The block a ray trace is looking at, for the newer versions' block outlines (see ViaModernBlockSelection). */
+    public static void rayPosition(net.minecraft.util.BlockPos pos) {
+        if (disabled != null) return;
+        try { ViaModernBlockSelection.rayPosition(pos); }
+        catch (Throwable failure) { failed("记录射线检测位置", failure); }
+    }
+
+    /** The exact vector a 26.3 server sent for this velocity packet ({x, y, z}), or null to apply the packet as it is. */
+    public static double[] exactVelocity(net.minecraft.network.play.server.S12PacketEntityVelocity packet) {
+        if (disabled != null) return null;
+        try { return ViaClient.exactVelocity(packet); }
+        catch (Throwable failure) { failed("读取服务器原始击退向量", failure); return null; }
+    }
+
+    /** True when this player's chest slot holds what the server calls an elytra. */
+    public static boolean wearsElytra(net.minecraft.entity.player.EntityPlayer player) {
+        if (disabled != null || player == null) return false;
+        try { return ViaElytraState.isElytra(player.getCurrentArmor(2)); }
+        catch (Throwable failure) { failed("识别鞘翅", failure); return false; }
+    }
+
+    /** The sound a newer item makes when its use starts (a spear), played locally as the modern client does. */
+    public static void localUseSound(net.minecraft.entity.player.EntityPlayer player, net.minecraft.item.ItemStack stack) {
+        if (disabled != null) return;
+        try { ViaModernSoundProtocol.localUse(player, stack); }
+        catch (Throwable failure) { failed("播放使用物品的音效", failure); }
+    }
+
+    /** A legacy sword's BLOCK action is a local animation on the selected 26.3 connection. */
+    public static boolean nativeCosmeticSwordBlock(net.minecraft.entity.player.EntityPlayer player,
+                                                   net.minecraft.item.ItemStack stack) {
+        if (stack == null || nativeInteractionSessionIdentity(player) == null) return false;
+        net.minecraft.item.Item item = stack.getItem();
+        return (item == net.minecraft.init.Items.wooden_sword || item == net.minecraft.init.Items.stone_sword
+                || item == net.minecraft.init.Items.iron_sword || item == net.minecraft.init.Items.golden_sword
+                || item == net.minecraft.init.Items.diamond_sword)
+                && stack.getItemUseAction() == net.minecraft.item.EnumAction.BLOCK
+                && !ViaModernItemUsePhysics.hasTranslatedIdentity(stack);
+    }
+
     /** Starts loading in the background and adds the vanilla server list button. */
     public static void start(java.io.File folder, String clientVersion) {
         try {
@@ -79,6 +240,9 @@ public final class ViaHooks {
             ViaDialogView.presenter = myau.ui.glass.GlassServerDialog.presenter();
             ViaClient.start(folder, clientVersion, viaForge);
             me.ksyz.accountmanager.utils.Nan0EventRegister.register(net.minecraftforge.common.MinecraftForge.EVENT_BUS, new ViaGuiEvents());
+            // What newer versions look and sound like: handlers now, the resources themselves when
+            // a translated connection first needs them (see ViaResources).
+            ViaResources.install();
         } catch (Throwable t) {
             failed("启动跨版本", t);
         }
@@ -221,7 +385,11 @@ public final class ViaHooks {
     }
 
     public static void enableLegacyEncryption(Channel channel, Cipher decrypt, ChannelHandler encoder) {
-        ViaClient.enableLegacyEncryption(channel, decrypt, encoder);
+        try {
+            ViaClient.enableLegacyEncryption(channel, decrypt, encoder);
+        } catch (Throwable t) {
+            failed("1.6.4 加密", t);
+        }
     }
 
     public static boolean skipLegacySessionJoin(Channel channel) {

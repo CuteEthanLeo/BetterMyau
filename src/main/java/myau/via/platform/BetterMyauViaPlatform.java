@@ -1,5 +1,11 @@
 package myau.via.platform;
 
+import myau.via.ViaNativePlayerState;
+import com.viaversion.viabackwards.protocol.v1_21_2to1_21.storage.PlayerStorage;
+import com.viaversion.viabackwards.protocol.v1_21_2to1_21.task.PlayerPacketsTickTask;
+import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.platform.PlatformTask;
+import com.viaversion.viaversion.connection.StorableObjectTask;
 import com.viaversion.viaversion.platform.UserConnectionViaVersionPlatform;
 
 import java.io.File;
@@ -12,10 +18,62 @@ import java.util.logging.Logger;
  */
 public final class BetterMyauViaPlatform extends UserConnectionViaVersionPlatform {
     private static volatile String version = "dev";
+    private volatile ClientTickTask playerPacketsTick;
 
     public BetterMyauViaPlatform(File folder, String clientVersion) {
         super(folder);
         if (clientVersion != null) version = clientVersion;
+    }
+
+    @Override
+    public PlatformTask<?> runRepeatingSync(Runnable runnable, long period) {
+        if (runnable instanceof PlayerPacketsTickTask && period == 1) {
+            ClientTickTask previous = playerPacketsTick;
+            if (previous != null) previous.cancel();
+            ClientTickTask task = new ClientTickTask(new NativePlayerPacketsTickTask((PlayerPacketsTickTask) runnable));
+            playerPacketsTick = task;
+            getLogger().info("Modern player packet ticks follow the native client tick boundary");
+            return task;
+        }
+        return super.runRepeatingSync(runnable, period);
+    }
+
+    /** Called after Minecraft has submitted this tick's packets to the channel event loop. */
+    public void onClientTickEnd() {
+        ClientTickTask task = playerPacketsTick;
+        if (task != null) task.run();
+    }
+
+    private static final class NativePlayerPacketsTickTask extends StorableObjectTask<PlayerStorage> {
+        private final PlayerPacketsTickTask fallback;
+
+        private NativePlayerPacketsTickTask(PlayerPacketsTickTask fallback) {
+            super(PlayerStorage.class);
+            this.fallback = fallback;
+        }
+
+        @Override
+        public void run(UserConnection connection, PlayerStorage player) {
+            if (!ViaNativePlayerState.finishTick(connection, player)) fallback.run(connection, player);
+        }
+    }
+
+    private static final class ClientTickTask implements PlatformTask<Runnable> {
+        private final Runnable runnable;
+        private volatile boolean cancelled;
+
+        private ClientTickTask(Runnable runnable) {
+            this.runnable = runnable;
+        }
+
+        private void run() {
+            if (!cancelled) runnable.run();
+        }
+
+        @Override
+        public void cancel() {
+            cancelled = true;
+        }
     }
 
     @Override

@@ -125,51 +125,107 @@ public final class ViaConnect {
     }
 
     private static ProtocolVersion targetForScreen(Pending p, InetAddress address, int port) {
+        String host = p != null ? p.host : address.getHostAddress();
+        String key = p != null ? p.key : ViaSettings.key(address.getHostAddress() + ":" + port);
+        String choice = ViaSettings.choiceFor(key);
+
+        // Every branch below is a place the decision can end, and every one of them has produced a
+        // "cross-version does nothing" report at some point. Logging the inputs and the outcome of
+        // each keeps a diagnosis to one log read instead of a round of guesses.
+        ViaClient.debug("connect: host={} port={} key={} choice={} viaState={} ready={}",
+                host, port, key, choice, ViaClient.state(), ViaClient.ready());
+
         if (forcedSet) {
             forcedSet = false;
             ProtocolVersion target = forced;
             forced = null;
-            return target != null && ViaClient.await(LOAD_WAIT_MS) ? target : null;
+            boolean loaded = target != null && ViaClient.await(LOAD_WAIT_MS);
+            ViaClient.debug("connect: forced target={} loaded={} -> {}", target, loaded,
+                    loaded ? target : "null (native)");
+            return loaded ? target : null;
         }
-        if (p != null && p.data != null && p.data.isOnLAN()) return null;
-        if (ViaClient.state() == ViaClient.State.OFF || ViaClient.state() == ViaClient.State.DISABLED) return null;
-        String key = p != null ? p.key : ViaSettings.key(address.getHostAddress() + ":" + port);
-        String choice = ViaSettings.choiceFor(key);
-        if (ViaSettings.NATIVE.equals(choice)) return null;
+        if (p != null && p.data != null && p.data.isOnLAN()) {
+            ViaClient.debug("connect: LAN world, no translation");
+            return null;
+        }
+        if (ViaClient.state() == ViaClient.State.OFF || ViaClient.state() == ViaClient.State.DISABLED) {
+            ViaClient.debug("connect: Via is {}, no translation", ViaClient.state());
+            return null;
+        }
+        if (ViaSettings.NATIVE.equals(choice)) {
+            ViaClient.debug("connect: choice is native, no translation");
+            return null;
+        }
 
         if (!ViaClient.ready()) {
             stage = "正在加载 Via…";
             if (!ViaClient.await(LOAD_WAIT_MS)) {
+                ViaClient.debug("connect: Via did not become ready within {} ms", LOAD_WAIT_MS);
                 notifyLater("Via 不可用", "已按 1.8 原生连接");
                 return null;
             }
+            ViaClient.debug("connect: Via became ready while waiting");
         }
 
         ProtocolVersion target;
         if (ViaSettings.AUTO.equals(choice)) {
-            Integer protocol = nativePing(p != null ? p.data : null);
-            if (protocol == null) protocol = ViaDetect.cached(key);
+            // What was decided for this address a moment ago, else what the server list ping (made
+            // as 1.8) saw, else a ping of our own.
+            Integer protocol = ViaDetect.cached(key);
+            ViaClient.debug("connect: auto, cached={}", protocol);
             if (protocol == null) {
-                stage = "正在检测服务器版本…";
-                protocol = ViaDetect.ping(address, port, p != null ? p.host : null, DETECT_TIMEOUT_MS);
-                if (protocol == null) {
-                    notifyLater("版本检测失败", "已按 1.8 原生连接");
-                    return null;
+                int nativeProtocol = ViaVersions.nativeVersion().getVersion();
+                String handshakeHost = p != null ? p.host : null;
+                Integer listed = nativePing(p != null ? p.data : null);
+                ViaClient.debug("connect: auto, server list ping={}", listed);
+                if (listed != null && listed != nativeProtocol) {
+                    protocol = listed;
+                } else {
+                    stage = "正在检测服务器版本…";
+                    ViaDetect.Reply asNative = listed != null
+                            ? new ViaDetect.Reply(listed, p.data.gameVersion)
+                            : ViaDetect.status(address, port, handshakeHost, DETECT_TIMEOUT_MS, nativeProtocol);
+                    if (asNative == null) {
+                        notifyLater("版本检测失败", "已按 1.8 原生连接");
+                        return null;
+                    }
+                    // A server that accepts 1.8 may still be a newer one with its own compatibility
+                    // layer; a second ping announced as the newest version tells (see ViaDetect.decide).
+                    ProtocolVersion newest = ViaVersions.newestRelease();
+                    ViaDetect.Reply asNewest = asNative.protocol == nativeProtocol && newest != null
+                            ? ViaDetect.status(address, port, handshakeHost, DETECT_TIMEOUT_MS, newest.getVersion()) : null;
+                    ProtocolVersion decided = ViaDetect.decide(asNative, asNewest, newest);
+                    protocol = asNative.protocol != nativeProtocol ? asNative.protocol
+                            : decided == null ? nativeProtocol : decided.getVersion();
+                    ViaClient.LOGGER.info("Server {} answers {} ({}) as 1.8{}: joining as {}", host, asNative.protocol, asNative.name,
+                            asNewest == null ? "" : " and " + asNewest.protocol + " (" + asNewest.name + ") as " + newest.getName(),
+                            decided == null ? (protocol == nativeProtocol ? "1.8" : "protocol " + protocol) : decided.getName());
                 }
             }
             ViaDetect.remember(key, protocol);
             target = ViaVersions.fromServerProtocol(protocol);
+            ViaClient.debug("connect: protocol {} -> target {}", protocol, target);
             if (target == null && protocol != ViaVersions.nativeVersion().getVersion()) {
                 notifyLater("未知的服务器版本", "协议 " + protocol + "，已按 1.8 原生连接");
             }
         } else {
             target = ViaVersions.parse(choice);
+            ViaClient.debug("connect: fixed choice {} -> target {}", choice, target);
             if (target == null) {
                 notifyLater("未知版本 " + choice, "已按 1.8 原生连接");
                 return null;
             }
         }
-        return target == null || target.equals(ViaVersions.nativeVersion()) ? null : target;
+        boolean nativeChosen = target == null || target.equals(ViaVersions.nativeVersion());
+        if (!nativeChosen && ViaResources.wantedFor(target) && !ViaResources.loaded()) {
+            // Before the connection exists: a resource reload takes seconds, and a server that is
+            // already waiting for this client would time it out.
+            stage = "正在加载新版本资源…";
+            ViaResources.load();
+        }
+        ViaClient.debug("connect: final target={} native={} path={}", target, nativeChosen,
+                target == null ? "-" : ViaVersions.describePath(target));
+        return nativeChosen ? null : target;
     }
 
     /** The protocol a server list ping without translation saw for this entry, or null. */

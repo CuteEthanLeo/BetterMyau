@@ -43,6 +43,8 @@ public abstract class MixinWorld {
             )
     )
     private IBlockState rayTraceBlocks(World world, BlockPos blockPos) {
+        // Newer versions' block outlines are looked up for the position the ray is at.
+        myau.via.ViaHooks.rayPosition(blockPos);
         if (Myau.moduleManager == null) {
             return world.getBlockState(blockPos);
         } else {

@@ -1,6 +1,7 @@
 package myau.mixin;
 
 import myau.Myau;
+import myau.config.ConfigManager;
 import myau.event.EventManager;
 import myau.event.types.EventType;
 import myau.events.*;
@@ -52,6 +53,7 @@ public abstract class MixinMinecraft {
     )
     private void postStartGame(CallbackInfo callbackInfo) {
         new Myau();
+        ConfigManager.ready();
         // The first main menu was shown before the config existed (with the glass menu as the default).
         if (this.currentScreen != null && this.currentScreen.getClass() == myau.ui.glass.GlassMainMenu.class
                 && !myau.module.modules.HUD.glassMainMenu()) {

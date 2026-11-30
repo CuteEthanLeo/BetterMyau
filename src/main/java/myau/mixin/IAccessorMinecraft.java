@@ -33,6 +33,10 @@ public interface IAccessorMinecraft {
     @Accessor("tempDisplayHeight")
     int getTempDisplayHeight();
 
+    /** The packs every resource reload starts from (the game itself, then anything added here). */
+    @Accessor("defaultResourcePacks")
+    java.util.List<net.minecraft.client.resources.IResourcePack> getDefaultResourcePacks();
+
     @Invoker("updateFramebufferSize")
     void invokeUpdateFramebufferSize();
 }

@@ -17,9 +17,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Asks a server which protocol it speaks, the way the server list does: a 1.7+ status ping that
- * announces 1.8 (47). Servers that accept 1.8 (for example through their own ViaVersion) answer
- * 47; others answer with their own version. Results are kept for a few minutes per address.
+ * Reads a 1.7+ server status response using the supplied announced protocol (47 by default), and
+ * decides from one or two of them which version to join as (see {@link #decide}). A proxy can tailor
+ * its reply to the announcement; status alone does not establish login support. Decisions are kept
+ * for a few minutes per address.
  */
 public final class ViaDetect {
     private ViaDetect() { }
@@ -45,10 +46,18 @@ public final class ViaDetect {
     /**
      * Pings the server; blocks for at most about twice the timeout.
      *
-     * @param host the host name to put in the handshake (what the player typed, after SRV lookup)
-     * @return the protocol number the server reported, or null when it did not answer properly
+     * <p>The supplied protocol lets diagnostics compare how a proxy responds to different client
+     * announcements. Neither response proves that an authenticated login will succeed.</p>
+     *
+     * @param host  the host name to put in the handshake (what the player typed, after SRV lookup)
+     * @param probe the protocol to announce, or null to announce 47
+     * @return what the server reported, or null when it did not answer properly
      */
-    public static Integer ping(InetAddress address, int port, String host, int timeoutMs) {
+    public static Reply status(InetAddress address, int port, String host, int timeoutMs, Integer probe) {
+        int announced = probe == null || probe <= 0 ? 47 : probe;
+        ViaClient.debug("ping: {}:{} host={} announcing protocol {}", address.getHostAddress(), port,
+                host, announced);
+        long started = System.currentTimeMillis();
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(address, port), timeoutMs);
             socket.setSoTimeout(timeoutMs);
@@ -57,7 +66,7 @@ public final class ViaDetect {
 
             ByteArrayOutputStream handshake = new ByteArrayOutputStream();
             writeVarInt(handshake, 0x00);
-            writeVarInt(handshake, 47);
+            writeVarInt(handshake, announced);
             writeString(handshake, host == null ? address.getHostAddress() : host);
             handshake.write((port >> 8) & 0xFF);
             handshake.write(port & 0xFF);
@@ -68,26 +77,88 @@ public final class ViaDetect {
 
             DataInputStream in = new DataInputStream(socket.getInputStream());
             int length = readVarInt(in);
+            ViaClient.debug("ping: reply frame length={} after {} ms",
+                    length, System.currentTimeMillis() - started);
             if (length <= 0 || length > 0x200000) return null;
             byte[] frame = new byte[length];
             in.readFully(frame);
             DataInputStream body = new DataInputStream(new java.io.ByteArrayInputStream(frame));
-            if (readVarInt(body) != 0x00) return null;
+            int packetId = readVarInt(body);
+            ViaClient.debug("ping: reply packet id=0x{}", Integer.toHexString(packetId));
+            if (packetId != 0x00) return null;
             int jsonLength = readVarInt(body);
             if (jsonLength <= 0 || jsonLength > length) return null;
             byte[] json = new byte[jsonLength];
             body.readFully(json);
-            JsonElement root = new JsonParser().parse(new String(json, StandardCharsets.UTF_8));
+            String text = new String(json, StandardCharsets.UTF_8);
+            // Do not dump MOTDs/player samples; only version metadata is relevant to this probe.
+            JsonElement root = new JsonParser().parse(text);
             if (root == null || !root.isJsonObject()) return null;
             JsonObject object = root.getAsJsonObject();
             if (!object.has("version") || !object.get("version").isJsonObject()) return null;
             JsonObject version = object.getAsJsonObject("version");
             if (!version.has("protocol")) return null;
-            return version.get("protocol").getAsInt();
+            int protocol = version.get("protocol").getAsInt();
+            String name = version.has("name") ? version.get("name").getAsString() : "?";
+            ViaClient.debug("ping: server says version={} protocol={}", name, protocol);
+            return new Reply(protocol, name);
         } catch (Exception e) {
-            ViaClient.LOGGER.info("Version check of {}:{} failed: {}", host, port, e.toString());
+            ViaClient.LOGGER.info("Version check of {}:{} failed after {} ms: {}",
+                    host, port, System.currentTimeMillis() - started, e.toString());
             return null;
         }
+    }
+
+    /** The protocol number alone (see {@link #status}). */
+    public static Integer ping(InetAddress address, int port, String host, int timeoutMs, Integer probe) {
+        Reply reply = status(address, port, host, timeoutMs, probe);
+        return reply == null ? null : reply.protocol;
+    }
+
+    /** A status response's version: the protocol number and the name the server gives itself. */
+    public static final class Reply {
+        public final int protocol;
+        public final String name;
+
+        public Reply(int protocol, String name) {
+            this.protocol = protocol;
+            this.name = name == null ? "?" : name;
+        }
+    }
+
+    private static final java.util.regex.Pattern VERSION_IN_NAME =
+            java.util.regex.Pattern.compile("(\\d+\\.\\d+(?:\\.\\d+)?)(?:\\.x)?");
+
+    /**
+     * Which version to join as, from how the server answered a ping announced as 1.8 and (when 1.8
+     * was accepted) one announced as the newest version.
+     *
+     * <p>A server that does not accept 1.8 answers the first ping with its own number, and that is
+     * the answer. A server that accepts 1.8 can be a 1.8 server, or a newer one with its own
+     * compatibility layer; the first ping cannot tell them apart. The second can when the server
+     * names exactly one version itself ("Paper 26.3") and that version is newer than 1.8: it either
+     * echoes the announced number or answers with the number of the version it names. A name with a
+     * range or with several versions (proxies, "Requires MC 1.8 / 1.21") stays on native 1.8, whatever
+     * number comes back, because there 1.8 is a version the server means to serve.</p>
+     *
+     * @return the version to translate to, or null for native 1.8
+     */
+    public static com.viaversion.viaversion.api.protocol.version.ProtocolVersion decide(Reply asNative, Reply asNewest, com.viaversion.viaversion.api.protocol.version.ProtocolVersion newest) {
+        if (asNative == null) return null;
+        int nativeProtocol = ViaVersions.nativeVersion().getVersion();
+        if (asNative.protocol != nativeProtocol) return ViaVersions.fromServerProtocol(asNative.protocol);
+        if (asNewest == null || newest == null || asNewest.protocol == nativeProtocol) return null;
+        // What the server calls itself, when it names exactly one version.
+        java.util.Set<String> named = new java.util.LinkedHashSet<>();
+        java.util.regex.Matcher matcher = VERSION_IN_NAME.matcher(asNewest.name);
+        while (matcher.find()) named.add(matcher.group(1));
+        com.viaversion.viaversion.api.protocol.version.ProtocolVersion single = named.size() == 1 ? ViaVersions.parse(named.iterator().next()) : null;
+        if (single == null || !single.newerThan(ViaVersions.nativeVersion())) return null;
+        if (asNewest.protocol == newest.getVersion()) return single;
+        // Its own number: taken only when the name agrees. A proxy answers a protocol it does not
+        // know with the newest one it does, and names a range ("Velocity 1.7.2-1.21.11").
+        com.viaversion.viaversion.api.protocol.version.ProtocolVersion own = ViaVersions.fromServerProtocol(asNewest.protocol);
+        return single.equals(own) ? own : null;
     }
 
     private static void writeFrame(OutputStream out, byte[] data) throws IOException {

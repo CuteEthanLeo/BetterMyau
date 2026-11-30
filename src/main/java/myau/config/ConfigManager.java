@@ -1,6 +1,7 @@
 package myau.config;
 
 import myau.Myau;
+import myau.util.ChatUtil;
 import net.minecraft.client.Minecraft;
 
 import java.io.File;
@@ -21,9 +22,6 @@ import java.util.concurrent.TimeUnit;
  * Saved configs as the click GUI sees them: the list on disk, one-click load / save / delete,
  * and auto-save. Auto-save writes the active config a moment after the last change (and when the
  * GUI closes, and on exit); with it off nothing is written unless the user saves.
- *
- * <p>Never construct a {@link Config} just to look at a file: its constructor makes that config
- * the active one.
  */
 public final class ConfigManager {
     /** Not a .json file, so it never shows up as a config. */
@@ -33,10 +31,12 @@ public final class ConfigManager {
     /** A steady stream of changes still gets written at least this often. */
     private static final long MAX_DELAY_MS = 10000;
 
+    private static String activeName = "default";
+    private static boolean activeWritable;
     private static boolean autoSave = true;
     /** Loading applies hundreds of values; none of them is a user change. */
     private static int suppress;
-    /** Set once the startup config is applied: before that, property writes are just defaults. */
+    /** Set only after the owning startup path has completed successfully. */
     private static volatile boolean ready;
     private static volatile boolean dirty;
     private static long firstDirty;
@@ -60,8 +60,14 @@ public final class ConfigManager {
 
     // ================================================================ startup / shutdown
 
-    /** Reads the manager's own settings. @return the config to load at startup */
-    public static String init() {
+    /** A failed or timed-out startup never reaches ready(), including during JVM shutdown. */
+    public static synchronized void beginStartup() {
+        ready = false;
+        activeWritable = false;
+        markClean();
+    }
+
+    public static synchronized void loadStartup() {
         String last = "default";
         if (STATE_FILE.isFile()) {
             Properties props = new Properties();
@@ -73,21 +79,24 @@ public final class ConfigManager {
                 Myau.LOGGER.warn("Could not read {}", STATE_FILE.getName(), e);
             }
         }
-        if (!new File(Config.CONFIG_DIR, last + ".json").isFile()) last = "default";
-        return last;
+        if (loadProfile(last, true)) return;
+        if (!last.equals("default") && loadProfile("default", true)) return;
+        activeName = "default";
+        activeWritable = !new Config("default").file.exists();
     }
 
-    /** The startup config has been applied: from now on changes count. */
-    public static void ready() {
+    /** Called by the normal and late startup entry points after successful initialization. */
+    public static synchronized void ready() {
         dirty = false;
         ready = true;
     }
 
     /** Shutdown hook: save the active config if auto-save is on, and remember which one it was. */
-    public static void onShutdown() {
+    public static synchronized void onShutdown() {
+        if (!ready || !activeWritable) return;
         if (autoSave) {
             try {
-                new Config(Config.lastConfig, false).save(true);
+                new Config(activeName).save(true);
             } catch (Exception e) {
                 Myau.LOGGER.error("Failed to save config on shutdown", e);
             }
@@ -98,7 +107,7 @@ public final class ConfigManager {
     // ================================================================ list / load / save / delete
 
     public static String current() {
-        return Config.lastConfig;
+        return activeName;
     }
 
     public static int revision() {
@@ -114,62 +123,66 @@ public final class ConfigManager {
             String fileName = file.getName();
             String lower = fileName.toLowerCase(Locale.ROOT);
             if (!file.isFile() || !lower.endsWith(".json")) continue;
-            if (lower.startsWith("clickgui-") || lower.contains(".corrupt")) continue;
             String name = fileName.substring(0, fileName.length() - 5);
             // Only names the config system itself can produce; anything else is not ours.
             if (!name.equals(Config.sanitize(name)) && !name.equalsIgnoreCase("default")) continue;
-            entries.add(new Entry(name, file.lastModified()));
+            if (new Config(name).isProfile()) entries.add(new Entry(name, file.lastModified()));
         }
         entries.sort((a, b) -> Long.compare(b.modified, a.modified));
         return entries;
     }
 
-    public static boolean exists(String name) {
-        return new File(Config.CONFIG_DIR, Config.sanitize(name) + ".json").isFile();
-    }
-
-    /** Applies a config and makes it the active one. */
-    public static void load(String name) {
+    /** Publish the new name only after the profile has actually been applied. */
+    private static boolean loadProfile(String name, boolean deferred) {
+        Config config = new Config(name);
         suppress++;
         try {
-            new Config(name, false).load();
+            if (!config.load(deferred)) return false;
         } finally {
             suppress--;
         }
+        activeName = config.name;
+        activeWritable = true;
         markClean();
-        writeState();
-        revision++;
+        Myau.LOGGER.info("Loaded config {} ({} enabled, {} bound)", config.file.getName(),
+                Myau.moduleManager.modules.values().stream().filter(module -> module.isEnabled()).count(),
+                Myau.moduleManager.modules.values().stream().filter(module -> module.getKey() != 0).count());
+        return true;
     }
 
-    /** Startup variant of {@link #load}: modules wake up once a world exists. */
-    public static void loadDeferred(String name) {
-        suppress++;
-        try {
-            Config config = new Config(name, true);
-            if (config.file.exists()) config.loadDeferred();
-        } finally {
-            suppress--;
+    public static synchronized boolean load(String name) {
+        if (!ready || !loadProfile(name, false)) return false;
+        writeState();
+        revision++;
+        return true;
+    }
+
+    public static synchronized boolean save(String name) {
+        if (!ready) return false;
+        Config config = new Config(name);
+        if (!config.canSave()) {
+            ChatUtil.sendFormatted(Myau.clientName + "Cannot save over a non-profile file (&c&o" + config.file.getName() + "&r).");
+            return false;
         }
-    }
-
-    /** Saves the live state as {@code name} and makes it the active config. */
-    public static void save(String name) {
-        new Config(name, true).save();
+        if (!config.save(false)) return false;
+        activeName = config.name;
+        activeWritable = true;
         markClean();
         writeState();
         revision++;
+        return true;
     }
 
-    public static void saveCurrent() {
-        save(Config.lastConfig);
+    public static boolean saveCurrent() {
+        return save(activeName);
     }
 
     /** Deletes a config file. The active config cannot be deleted. */
-    public static boolean delete(String name) {
+    public static synchronized boolean delete(String name) {
         String clean = Config.sanitize(name);
-        if (clean.equals(Config.lastConfig)) return false;
-        File file = new File(Config.CONFIG_DIR, clean + ".json");
-        boolean deleted = file.isFile() && file.delete();
+        Config config = new Config(clean);
+        if (!ready || clean.equalsIgnoreCase(activeName) || !config.isProfile()) return false;
+        boolean deleted = config.file.delete();
         if (deleted) revision++;
         return deleted;
     }
@@ -180,8 +193,8 @@ public final class ConfigManager {
         return autoSave;
     }
 
-    public static void setAutoSave(boolean on) {
-        if (autoSave == on) return;
+    public static synchronized void setAutoSave(boolean on) {
+        if (!ready || autoSave == on) return;
         autoSave = on;
         writeState();
         if (on && dirty) schedule();
@@ -246,10 +259,10 @@ public final class ConfigManager {
         }, delay, TimeUnit.MILLISECONDS);
     }
 
-    private static void autoSaveNow() {
-        if (!dirty || !autoSave) return;
+    private static synchronized void autoSaveNow() {
+        if (!ready || !activeWritable || !dirty || !autoSave) return;
         try {
-            new Config(Config.lastConfig, false).save(true);
+            if (!new Config(activeName).save(true)) return;
             markClean();
             revision++;
         } catch (Exception e) {
@@ -268,7 +281,7 @@ public final class ConfigManager {
     private static void writeState() {
         Properties props = new Properties();
         props.setProperty("autoSave", Boolean.toString(autoSave));
-        props.setProperty("lastConfig", Config.lastConfig);
+        props.setProperty("lastConfig", activeName);
         try {
             if (!Config.CONFIG_DIR.exists()) Config.CONFIG_DIR.mkdirs();
             try (OutputStream out = new FileOutputStream(STATE_FILE)) {

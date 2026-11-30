@@ -126,7 +126,8 @@ public class MyauMixinPlugin implements IMixinConfigPlugin {
     }
 
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return true;
+        // Hooks into methods only OptiFine has are left out without it.
+        return OptifineMixinGate.applies(mixinClassName);
     }
 
     public void acceptTargets(Set<String> myTargets, Set<String> otherTargets) {

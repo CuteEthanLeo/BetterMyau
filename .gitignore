@@ -40,3 +40,6 @@ configs/
 # Media sources
 *.mp4
 *_frames.bin
+
+# Mixin audit export
+.mixin.out/

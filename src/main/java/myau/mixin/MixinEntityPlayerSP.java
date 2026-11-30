@@ -167,12 +167,44 @@ public abstract class MixinEntityPlayerSP extends MixinEntityPlayer {
             method = {"onLivingUpdate"},
             at = @At(
                     value = "INVOKE",
-                    target = "Lnet/minecraft/client/entity/EntityPlayerSP;isUsingItem()Z"
+                    target = "Lnet/minecraft/client/entity/EntityPlayerSP;isUsingItem()Z",
+                    ordinal = 0
             )
     )
     private boolean isUsing(EntityPlayerSP entityPlayerSP) {
         NoSlow noSlow = (NoSlow) Myau.moduleManager.modules.get(NoSlow.class);
         return (!noSlow.isEnabled() || !noSlow.isAnyActive()) && entityPlayerSP.isUsingItem();
+    }
+
+    /**
+     * The two checks that keep a player who is using an item from starting to sprint (double tap
+     * and sprint key). On a translated connection the newer versions' rules apply: some items
+     * (a spear) can be used while sprinting.
+     */
+    @Redirect(
+            method = {"onLivingUpdate"},
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/entity/EntityPlayerSP;isUsingItem()Z",
+                    ordinal = 1
+            )
+    )
+    private boolean isUsingForDoubleTapSprint(EntityPlayerSP entityPlayerSP) {
+        NoSlow noSlow = (NoSlow) Myau.moduleManager.modules.get(NoSlow.class);
+        return (!noSlow.isEnabled() || !noSlow.isAnyActive()) && myau.via.ViaHooks.usingPreventsSprint(entityPlayerSP);
+    }
+
+    @Redirect(
+            method = {"onLivingUpdate"},
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/entity/EntityPlayerSP;isUsingItem()Z",
+                    ordinal = 2
+            )
+    )
+    private boolean isUsingForSprintKey(EntityPlayerSP entityPlayerSP) {
+        NoSlow noSlow = (NoSlow) Myau.moduleManager.modules.get(NoSlow.class);
+        return (!noSlow.isEnabled() || !noSlow.isAnyActive()) && myau.via.ViaHooks.usingPreventsSprint(entityPlayerSP);
     }
 
     @Redirect(

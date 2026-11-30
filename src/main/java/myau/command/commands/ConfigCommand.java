@@ -10,20 +10,15 @@ import net.minecraft.event.ClickEvent.Action;
 import net.minecraft.event.HoverEvent;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.ChatStyle;
-import org.apache.commons.io.FilenameUtils;
-import org.apache.commons.io.IOCase;
-import org.apache.commons.io.comparator.LastModifiedFileComparator;
-import org.apache.commons.io.filefilter.WildcardFileFilter;
 
 import java.awt.*;
 import java.io.File;
-import java.io.FileFilter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.List;
 
 public class ConfigCommand extends Command {
-    private static final FileFilter FILE_FILTER = new WildcardFileFilter("*.json", IOCase.INSENSITIVE);
 
     public ConfigCommand() {
         super(new ArrayList<>(Arrays.asList("config", "cfg", "c")));
@@ -63,18 +58,15 @@ public class ConfigCommand extends Command {
                     return;
                 case "list":
                     try {
-                        File[] configs = new File("./config/Myau/").listFiles(FILE_FILTER);
-                        if (configs == null) {
-                            throw new Exception();
-                        }
-                        if (configs.length == 0) {
+                        List<ConfigManager.Entry> configs = ConfigManager.list();
+                        if (configs.isEmpty()) {
                             ChatUtil.sendFormatted(String.format("%sNo configs found (&o%s&r)&r", Myau.clientName, "./config/Myau/"));
+                            return;
                         }
-                        Arrays.sort(configs, LastModifiedFileComparator.LASTMODIFIED_REVERSE);
                         ChatUtil.sendFormatted(String.format("%sConfigs:&r", Myau.clientName));
-                        for (File file : configs) {
-                            String formatted = ChatColors.formatColor(String.format("&7»&r &o%s&r", file.getName()));
-                            String config = String.format(".config load %s", FilenameUtils.removeExtension(file.getName()));
+                        for (ConfigManager.Entry entry : configs) {
+                            String formatted = ChatColors.formatColor(String.format("&7»&r &o%s.json&r", entry.name));
+                            String config = ".config load " + entry.name;
                             ChatUtil.send(
                                     new ChatComponentText(formatted)
                                             .setChatStyle(

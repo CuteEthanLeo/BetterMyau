@@ -28,7 +28,8 @@ BetterMyau 是基于 [OpenMyau](https://github.com/60124808866/OpenMyau)（`Myau
   PANELS（每个分类一个浮动面板）、AUGUSTUS（紧凑深色窗口）；各自的位置大小保存在 `config/Myau/clickgui-*.json`
 - **跨版本 Via**（1.13.0 起）：内置 ViaVersion / ViaBackwards / ViaRewind / ViaLegacy / ViaAprilFools，
   1.8.9 客户端可以进经典版到 26.x 的服务器；默认先 ping 服务器自动判断版本，也可全局或按服务器指定（`config/Myau/via.json`）。
-  装了 ViaForge 时内置 Via 自动停用
+  装了 ViaForge 时内置 Via 自动停用。1.14.0 起进 1.9+ 服务器有副手、盾牌、鞘翅，进 26.3 服务器按新版本的规则移动、
+  发包，并按原样显示新方块、新物品和新音效（`.via diag` 查看状态）
 - **游戏内指南**（`.guide` 或主菜单的指南按钮），文章在 `assets/minecraft/bettermyau/guide/zh_cn.txt`
 - **音乐播放器**：支持本地 MP3 与网易云扫码登录
 - **KillAura 的 ML 转头模式**（`myau.ml.MLAim`）：用 DataCollector 模块录制自己的瞄准数据（`config/Myau/CollectData/`），

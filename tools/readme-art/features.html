@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.wrap { position: absolute; inset: 0; padding: 64px 80px; }
+h2 { font-size: 46px; font-weight: 700; }
+.lead { font-size: 22px; margin-top: 10px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; margin-top: 44px; }
+.f { padding: 32px 32px 30px; min-height: 260px; }
+.ic { width: 58px; height: 58px; border-radius: 16px; display: grid; place-items: center; margin-bottom: 22px;
+  background: linear-gradient(135deg, rgba(111,155,255,.35), rgba(185,155,255,.22)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.ic svg { width: 30px; height: 30px; stroke: #fff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.f h3 { font-size: 28px; font-weight: 600; margin-bottom: 12px; }
+.f p { font-size: 19px; line-height: 1.6; color: #a7adba; }
+.f p b { color: #dfe3ea; font-weight: 500; }
+</style></head>
+<body>
+<div class="sky"><i class="a"></i><i class="b"></i><i class="c"></i></div><div class="grain"></div>
+<div class="wrap">
+  <h2>功能一览</h2>
+  <div class="lead muted">模组版与热注入版功能一致，配置共用 <span style="color:#dfe3ea">config/Myau/</span></div>
+  <div class="grid">
+    <div class="f glass">
+      <div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M3 9h18"/></svg></div>
+      <h3>磨砂玻璃界面</h3>
+      <p>主菜单、多人游戏、HUD、TargetHUD、通知统一成<b>玻璃风格</b>；菜单背景由着色器实时绘制，多套主题可选</p>
+    </div>
+    <div class="f glass">
+      <div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="18" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></div>
+      <h3>三种 ClickGUI</h3>
+      <p><b>侧边栏</b>、<b>浮动面板</b>、<b>紧凑深色窗口</b>三种布局，打开时也能切换，各自记住位置和大小</p>
+    </div>
+    <div class="f glass">
+      <div class="ic"><svg viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M14 6l6 6-6 6"/><path d="M4 6v12"/></svg></div>
+      <h3>跨版本 Via</h3>
+      <p>内置 ViaVersion 全家桶，1.8.9 客户端进<b>经典版到 26.x</b> 的服务器；自动检测版本，也可按服务器单独指定</p>
+    </div>
+    <div class="f glass">
+      <div class="ic"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+      <h3>音乐播放器</h3>
+      <p>游戏内听歌：<b>本地 MP3</b> 与<b>网易云扫码登录</b>，带歌词、封面取色和频谱</p>
+    </div>
+    <div class="f glass">
+      <div class="ic"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/><path d="M9 8h6"/></svg></div>
+      <h3>游戏内指南</h3>
+      <p>输入 <b>.guide</b> 或点主菜单的指南按钮，随时查看各模块和设置的说明</p>
+    </div>
+    <div class="f glass">
+      <div class="ic"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></div>
+      <h3>热注入版</h3>
+      <p>不放进 mods：先正常启动 Forge 1.8.9，再运行 <b>BetterMyau-Inject.exe</b> 一键注入，兼容 OptiFine</p>
+    </div>
+  </div>
+</div>
+</body></html>

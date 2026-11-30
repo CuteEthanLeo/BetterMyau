@@ -5,13 +5,11 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
 import myau.Myau;
 import myau.module.Module;
 import myau.property.Property;
 import myau.util.ChatUtil;
 import myau.util.FileUtil;
-import net.minecraft.client.Minecraft;
 
 import java.io.File;
 import java.io.IOException;
@@ -19,23 +17,23 @@ import java.util.ArrayList;
 
 public class Config {
     public static final File CONFIG_DIR = new File("./config/Myau/");
-    public static Minecraft mc = Minecraft.getMinecraft();
     public static Gson gson = new GsonBuilder().setPrettyPrinting().create();
-    public static String lastConfig = "default";
 
     public final String name;
     public final File file;
 
-    public Config(String name, boolean newConfig) {
+    Config(String name) {
         this.name = sanitize(name);
-        lastConfig = this.name;
-        this.file = new File(CONFIG_DIR, String.format("%s.json", this.name));
-        if (!CONFIG_DIR.exists() && !CONFIG_DIR.mkdirs()) {
-            Myau.LOGGER.error("Could not create config directory {}", CONFIG_DIR);
-        }
-        if (newConfig) {
-            Myau.LOGGER.info("Created: {}", this.file.getName());
-        }
+        this.file = new File(CONFIG_DIR, this.name + ".json");
+    }
+
+    private boolean isProfileName() {
+        return !name.equalsIgnoreCase("last-played") && !name.equalsIgnoreCase("recent-servers")
+                && !name.equalsIgnoreCase("via") && !name.toLowerCase(java.util.Locale.ROOT).startsWith("clickgui-");
+    }
+
+    boolean canSave() {
+        return isProfileName() && (!file.exists() || isProfile());
     }
 
     /**
@@ -62,55 +60,55 @@ public class Config {
         return cleaned;
     }
 
-    public void load() {
+    boolean isProfile() {
         try {
-            if (!file.exists()) {
-                ChatUtil.sendFormatted(String.format("%sConfig file not found (&c&o%s&r). Creating default config...&r", Myau.clientName, file.getName()));
-                save();
-                return;
-            }
-            JsonObject jsonObject = parseFile();
-            if (jsonObject == null) {
-                ChatUtil.sendFormatted(String.format("%sInvalid config format (&c&o%s&r)&r", Myau.clientName, file.getName()));
-                return;
-            }
-            applyModules(jsonObject, false);
-            ChatUtil.sendFormatted(String.format("%sConfig has been loaded (&a&o%s&r)&r", Myau.clientName, file.getName()));
-        } catch (JsonSyntaxException e) {
-            ChatUtil.sendFormatted(String.format("%sConfig has invalid JSON syntax (&c&o%s&r)&r", Myau.clientName, file.getName()));
-            Myau.LOGGER.error("JSON syntax error in {}", file.getName(), e);
-        } catch (Exception e) {
-            Myau.LOGGER.error("Error loading config {}", file.getName(), e);
-            ChatUtil.sendFormatted(String.format("%sConfig couldn't be loaded (&c&o%s&r)&r", Myau.clientName, file.getName()));
+            return readProfile() != null;
+        } catch (IOException | RuntimeException e) {
+            return false;
         }
     }
 
-    /**
-     * Startup variant: module enabled flags are applied through
-     * {@link Module#setEnabledDeferred(boolean)} so onEnabled() only runs once a world exists.
-     */
-    public void loadDeferred() {
+    boolean load(boolean deferred) {
         try {
-            if (!file.exists()) {
-                save();
-                return;
+            JsonObject profile = readProfile();
+            if (profile == null) {
+                if (!deferred) ChatUtil.sendFormatted(Myau.clientName + "Missing or invalid module config (&c&o" + file.getName() + "&r).");
+                return false;
             }
-            JsonObject jsonObject = parseFile();
-            if (jsonObject == null) {
-                return;
-            }
-            applyModules(jsonObject, true);
-        } catch (Exception e) {
-            Myau.LOGGER.error("Error loading config (deferred) {}", file.getName(), e);
+            applyModules(profile, deferred);
+        } catch (IOException | RuntimeException e) {
+            Myau.LOGGER.warn("Could not load config {}", file.getName(), e);
+            if (!deferred) ChatUtil.sendFormatted(Myau.clientName + "Config couldn't be loaded (&c&o" + file.getName() + "&r).");
+            return false;
         }
+        if (!deferred) ChatUtil.sendFormatted(Myau.clientName + "Config has been loaded (&a&o" + file.getName() + "&r)&r");
+        return true;
     }
 
-    private JsonObject parseFile() throws IOException {
+    /** Older partial profiles may contain only a key or a single module setting. */
+    private JsonObject readProfile() throws IOException {
+        if (!isProfileName() || !file.isFile()) return null;
         JsonElement parsed = new JsonParser().parse(FileUtil.readString(file));
-        if (parsed == null || !parsed.isJsonObject()) {
-            return null;
+        if (!parsed.isJsonObject()) return null;
+        JsonObject root = parsed.getAsJsonObject();
+        for (Module module : Myau.moduleManager.modules.values()) {
+            JsonElement entry = root.get(module.getName());
+            if (entry == null || !entry.isJsonObject()) continue;
+            JsonObject obj = entry.getAsJsonObject();
+            if (hasPrimitive(obj, "toggled") || hasPrimitive(obj, "key") || hasPrimitive(obj, "hidden")) return root;
+            ArrayList<Property<?>> properties = Myau.propertyManager.properties.get(module.getClass());
+            if (properties != null) {
+                for (Property<?> property : properties) {
+                    if (hasPrimitive(obj, property.getName())) return root;
+                }
+            }
         }
-        return parsed.getAsJsonObject();
+        return null;
+    }
+
+    private static boolean hasPrimitive(JsonObject obj, String key) {
+        JsonElement value = obj.get(key);
+        return value != null && value.isJsonPrimitive();
     }
 
     private void applyModules(JsonObject jsonObject, boolean deferred) {
@@ -168,12 +166,8 @@ public class Config {
         }
     }
 
-    public void save() {
-        save(false);
-    }
-
     /** @param quiet no chat message on success (auto-save) */
-    public void save(boolean quiet) {
+    boolean save(boolean quiet) {
         try {
             JsonObject object = new JsonObject();
             for (Module module : Myau.moduleManager.modules.values()) {
@@ -196,9 +190,11 @@ public class Config {
             }
             FileUtil.writeAtomic(file, gson.toJson(object));
             if (!quiet) ChatUtil.sendFormatted(String.format("%sConfig has been saved (&a&o%s&r)&r", Myau.clientName, file.getName()));
+            return true;
         } catch (IOException e) {
             Myau.LOGGER.error("Error saving config {}", file.getName(), e);
             ChatUtil.sendFormatted(String.format("%sConfig couldn't be saved (&c&o%s&r)&r", Myau.clientName, file.getName()));
+            return false;
         }
     }
 }

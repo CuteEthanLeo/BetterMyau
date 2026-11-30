@@ -6,6 +6,8 @@ import com.viaversion.viarewind.ViaRewindPlatformImpl;
 import com.viaversion.viaversion.ViaManagerImpl;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.protocol.Protocol;
+import com.viaversion.viaversion.api.protocol.ProtocolManager;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.commands.ViaCommandHandler;
 import com.viaversion.viaversion.connection.UserConnectionImpl;
@@ -50,6 +52,31 @@ public final class ViaClient {
     private static volatile State state = State.OFF;
     private static volatile String problem;
 
+    /**
+     * Whether the connection walk-through is logged.
+     *
+     * <p>Off by default; turned on with {@code -Dmyau.viaDebug=true}. The decision path has a copy on
+     * every branch - which setting was read, what the ping answered, which protocol that mapped to,
+     * whether a path exists - and those are the values a "cross-version does nothing" report needs.
+     * Logging them unconditionally would put a dozen lines into every connection of every player, so
+     * they sit behind a flag that is one property to flip.</p>
+     */
+    private static volatile boolean DEBUG = Boolean.getBoolean("myau.viaDebug");
+
+    static void setDebug(boolean enabled) {
+        DEBUG = enabled;
+        LOGGER.info("Connection diagnostics {}; reconnect to capture a complete trace", enabled ? "enabled" : "disabled");
+    }
+
+    static boolean debugging() {
+        return DEBUG;
+    }
+
+    /** One diagnostic line; a no-op unless {@code -Dmyau.viaDebug=true}. */
+    static void debug(String format, Object... arguments) {
+        if (DEBUG) LOGGER.info("[debug] " + format, arguments);
+    }
+
     public static State state() {
         return state;
     }
@@ -62,6 +89,93 @@ public final class ViaClient {
     /** True once translation can be used. */
     public static boolean ready() {
         return state == State.READY;
+    }
+
+    /** The modern end-of-tick packet follows the real client tick, not a second timer. */
+    public static void onClientTickEnd() {
+        if (!ready()) return;
+        if (Via.getPlatform() instanceof BetterMyauViaPlatform) {
+            ((BetterMyauViaPlatform) Via.getPlatform()).onClientTickEnd();
+        }
+    }
+
+    public static int nativeReminderTicks(int original) {
+        ViaSession session = ready() ? currentSession() : null;
+        return session == null ? original : ViaNativePlayerState.reminderTicks(session.user, original);
+    }
+
+    public static double nativePositionThreshold(double original) {
+        ViaSession session = ready() ? currentSession() : null;
+        return session == null ? original : ViaNativePlayerState.positionThreshold(session.user, original);
+    }
+
+    public static boolean usesModernCollisionShapes() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session != null && ViaNativePlayerState.usesModernCollisionShapes(session.user);
+    }
+
+    public static boolean usesModernSneakTiming() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session != null && ViaNativePlayerState.usesModernSneakTiming(session.user);
+    }
+
+    public static boolean usesModernTerrainPhysics() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session != null && ViaNativePlayerState.usesModernTerrainPhysics(session.user);
+    }
+
+    /** Opaque, connection-owned identity for local-only 26.3 interaction state. */
+    public static Object nativeInteractionSessionIdentity() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session != null && ViaNativePlayerState.usesModernInteractionPackets(session.user)
+                ? session.user : null;
+    }
+
+    /** Drain the existing Rewind swing queue after the native attack already queued before it. */
+    public static void finishNativeAttack() {
+        final ViaSession session = ready() ? currentSession() : null;
+        if (session == null || !ViaNativePlayerState.usesModernInteractionPackets(session.user)) return;
+        dispatchNative(session, () -> ViaNativeAttackOrder.finishAttack(session.user));
+    }
+
+    public static int nativeMovementPhysicsMode() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session == null ? 0 : ViaNativePlayerState.movementPhysicsMode(session.user);
+    }
+
+    public static void captureNativeInput(final int flags, final Object nativePlayer) {
+        final ViaSession session = ready() ? currentSession() : null;
+        if (session == null || !ViaNativePlayerState.isModernConnection(session.user)) return;
+        dispatchNative(session, () -> ViaNativePlayerState.captureInput(session.user, flags, nativePlayer));
+    }
+
+    public static void captureNativeInput(final int flags, final Object nativePlayer, final boolean horizontalCollision) {
+        final ViaSession session = ready() ? currentSession() : null;
+        if (session == null || !ViaNativePlayerState.isModernConnection(session.user)) return;
+        dispatchNative(session, () -> {
+            ViaNativePlayerState.captureInput(session.user, flags, nativePlayer);
+            ViaMovementPacketGuard.captureNativeFlags(session.user,nativePlayer,horizontalCollision);
+        });
+    }
+
+    public static void captureNativeUseRotation(final float yaw, final float pitch) {
+        final ViaSession session = ready() ? currentSession() : null;
+        if (session == null || !ViaNativePlayerState.isModernConnection(session.user)) return;
+        dispatchNative(session, () -> ViaNativePlayerState.captureRotation(session.user, yaw, pitch));
+    }
+
+    /** The exact 26.3 vector of a velocity packet as {x, y, z}; null when the packet carries none (see ViaModernVelocityProtocol). */
+    static double[] exactVelocity(net.minecraft.network.play.server.S12PacketEntityVelocity packet) {
+        if (!ready()) return null;
+        com.viaversion.viaversion.api.minecraft.Vector3d movement = ViaModernVelocityProtocol.movement(packet);
+        return movement == null ? null : new double[]{movement.x(), movement.y(), movement.z()};
+    }
+
+    private static void dispatchNative(ViaSession session, Runnable update) {
+        Channel channel = session.user.getChannel();
+        if (channel == null || !channel.isOpen()) return;
+        if (channel.eventLoop().inEventLoop()) update.run();
+        else channel.eventLoop().execute(update);
     }
 
     /** Starts loading in the background; does nothing the second time. */
@@ -96,7 +210,36 @@ public final class ViaClient {
                         new ViaLegacyPlatformImpl();
                         new ViaAprilFoolsPlatformImpl();
                     });
+            completeProtocolMappings(Via.getManager().getProtocolManager());
             ViaPingBridge.install();
+            // Each of the following adds one thing newer versions have (offhand, entities, sounds,
+            // the server's own block states...). They hook into the translation by reflection and
+            // read bundled data, so each is on its own: one that cannot be installed is logged and
+            // left out, and everything else, joining servers included, works without it.
+            try { ViaModernBlockProtocol.install(); }
+            catch (Throwable failure) {
+                LOGGER.error("Local modern block bridge could not be installed", failure);
+            }
+            try { ViaModernPathMapping.install(); }
+            catch (Throwable failure) {
+                LOGGER.warn("Modern path collision mapping could not be installed", failure);
+            }
+            try { ViaOffhandProtocol.install(); }
+            catch (Throwable failure) {
+                LOGGER.error("Modern offhand inventory bridge could not be installed", failure);
+            }
+            try { ViaModernEntityProtocol.install(); }
+            catch (Throwable failure) {
+                LOGGER.error("Modern entity visuals/rocket bridge could not be installed", failure);
+            }
+            try { ViaModernSoundProtocol.install(); }
+            catch (Throwable failure) {
+                LOGGER.error("Modern sound bridge could not be installed", failure);
+            }
+            try { ViaModernWorldProtocol.install(); }
+            catch (Throwable failure) {
+                LOGGER.error("Modern world visual bridge could not be installed", failure);
+            }
             state = State.READY;
             LOGGER.info("Cross-version support ready in {} ms ({} versions)", System.currentTimeMillis() - started, ViaVersions.selectable().size());
         } catch (Throwable t) {
@@ -105,6 +248,13 @@ public final class ViaClient {
             LOGGER.error("Cross-version support failed to load; connections stay on 1.8", t);
         } finally {
             DONE.countDown();
+        }
+    }
+
+    /** Packet mappings are registered by the asynchronous mapping loader, after initAndLoad returns. */
+    static void completeProtocolMappings(ProtocolManager manager) {
+        for (Protocol<?, ?, ?, ?> protocol : manager.getProtocols()) {
+            manager.completeMappingDataLoading(protocol.getClass());
         }
     }
 
@@ -147,7 +297,10 @@ public final class ViaClient {
      * channel initializer). Does nothing for connections that stay on 1.8.
      */
     public static void inject(Channel channel, Object networkManager) {
+        ViaDiagnostics.install(channel);
         ProtocolVersion target = ViaConnect.boundTarget(networkManager);
+        debug("inject: channel={} target={} path={}", channel, target,
+                target == null ? "-" : ViaVersions.describePath(target));
         if (target == null) return;
         if (!ready()) {
             LOGGER.warn("Translation to {} was asked for but ViaVersion is not ready; this connection stays on 1.8", target.getName());
@@ -161,8 +314,10 @@ public final class ViaClient {
             channel.attr(ViaSession.KEY).set(session);
 
             ChannelPipeline pipeline = channel.pipeline();
+            debug("inject: pipeline before = {}", pipeline.names());
             pipeline.addBefore("decoder", ViaDecodeHandler.NAME, new ViaClientDecodeHandler(user, session));
             pipeline.addBefore("encoder", ViaEncodeHandler.NAME, new ViaClientEncodeHandler(user, session));
+            ViaDiagnostics.installWire(channel);
             // Server list pings: a server on exactly this version reads as compatible (see ViaStatusFix).
             pipeline.addAfter("decoder", ViaStatusFix.NAME, new ViaStatusFix(target));
             if (target.olderThanOrEqualTo(LegacyProtocolVersion.r1_6_4)) {
@@ -170,6 +325,13 @@ public final class ViaClient {
                 pipeline.addBefore("splitter", PreNettyLengthPrepender.NAME, new PreNettyLengthPrepender(user));
                 pipeline.addBefore("prepender", PreNettyLengthRemover.NAME, new PreNettyLengthRemover(user));
             }
+            debug("inject: pipeline after = {}", pipeline.names());
+            // The chain Via will actually run, and the state it thinks each side is in. A handshake
+            // that never reaches the server is usually one of these two disagreeing with reality.
+            debug("inject: protocolInfo client={} server={} chain={}",
+                    user.getProtocolInfo().getProtocolVersion(),
+                    user.getProtocolInfo().getServerProtocolVersion(),
+                    user.getProtocolInfo().getPipeline().pipes());
             LOGGER.info("Translating this connection to {}", target.getName());
         } catch (Throwable t) {
             channel.attr(ViaSession.KEY).remove();
@@ -181,8 +343,11 @@ public final class ViaClient {
 
     /** After compression is turned on, ViaVersion has to sit between (de)compression and the codec again. */
     public static void afterCompression(Channel channel) {
+        ViaDiagnostics.log(channel, "compression changed; pipeline before=" + channel.pipeline().names());
         if (ViaSession.of(channel) == null) return;
         ViaChannelInitializer.reorderPipeline(channel.pipeline(), "compress", "decompress");
+        ViaDiagnostics.installWire(channel);
+        ViaDiagnostics.log(channel, "compression reordered; pipeline after=" + channel.pipeline().names());
     }
 
     /** True when this connection's encryption has to be done the 1.6.4 way. */
@@ -225,11 +390,15 @@ public final class ViaClient {
 
     /** The version the current server connection is translated to, or null when it is plain 1.8. */
     public static ProtocolVersion currentTarget() {
+        ViaSession session = currentSession();
+        return session == null ? null : session.target;
+    }
+
+    static ViaSession currentSession() {
         try {
             net.minecraft.client.network.NetHandlerPlayClient handler = net.minecraft.client.Minecraft.getMinecraft().getNetHandler();
             if (handler == null) return null;
-            ViaSession session = ViaSession.of(handler.getNetworkManager().channel());
-            return session == null ? null : session.target;
+            return ViaSession.of(handler.getNetworkManager().channel());
         } catch (RuntimeException e) {
             return null;
         }

@@ -1,6 +1,7 @@
 package myau.inject;
 
 import myau.Myau;
+import myau.config.ConfigManager;
 import myau.inject.mixin.InjectMixinService;
 import myau.inject.rt.InjectDiagnostics;
 import myau.inject.rt.LaunchClassSource;
@@ -99,12 +100,13 @@ public final class InjectRuntime {
             InjectDiagnostics.info("套用完成，待 redefine 的类: " + applied);
 
             // 回到客户端线程一次做完（顺序见计划）。
-            final Throwable[] error = new Throwable[1];
+            final String[] failure = new String[1];
             final CountDownLatch latch = new CountDownLatch(1);
             final Minecraft mc = Minecraft.getMinecraft();
             mc.addScheduledTask(new Runnable() {
                 @Override
                 public void run() {
+                    String stage = "重载音效";
                     try {
                         // 1) 先重载音效，让覆盖原版的音效生效（此时音乐 / UI 音效线程还没起）。
                         try {
@@ -113,19 +115,25 @@ public final class InjectRuntime {
                             InjectDiagnostics.warn("重载音效失败（不致命）", soundError);
                         }
                         // 2) 启动客户端本体（必须在 GL 线程：ESP 字段初始化要编译着色器）。
+                        stage = "启动客户端";
                         new Myau();
                         // 3) 原子套用 Mixin 改动（放在 new Myau() 之后：部分渲染钩子不判空 moduleManager）。
                         if (!defs.isEmpty()) {
+                            stage = "重定义 " + defs.size() + " 个已加载类";
                             inst.redefineClasses(defs.toArray(new ClassDefinition[0]));
                         }
                         // 4) 挂加载期 transformer：注入后才加载的目标同样套用。
+                        stage = "注册加载期转换器";
                         inst.addTransformer(new LoadTimeTransformer(lcl, targets, proxy), false);
                         // 5) 补「抓取之后、挂钩之前」又加载进来的目标。
+                        stage = "补齐新加载类";
                         catchUpNewlyLoaded(inst, targets, loadedNames, captured, proxy);
                         // 6) 补做启动期一次性逻辑。
+                        stage = "刷新游戏界面";
                         startupFixups(mc);
                     } catch (Throwable t) {
-                        error[0] = t;
+                        failure[0] = "应用注入失败（" + stage + "）: " + describe(t);
+                        InjectDiagnostics.warn(failure[0], t);
                     } finally {
                         latch.countDown();
                     }
@@ -135,10 +143,11 @@ public final class InjectRuntime {
             if (!latch.await(30, TimeUnit.SECONDS)) {
                 return "等待客户端线程应用注入超时（30 秒）。游戏可能卡在加载，请重启后再试。";
             }
-            if (error[0] != null) {
+            if (failure[0] != null) {
                 tryDisableAll();
-                return "应用注入失败: " + describe(error[0]);
+                return failure[0];
             }
+            ConfigManager.ready();
             InjectDiagnostics.info("注入成功");
             return null;
         } catch (Throwable t) {

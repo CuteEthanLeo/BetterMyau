@@ -28,3 +28,18 @@ JLayer 按 LGPL-2.1 以独立库形式随附（未修改源码）；替换为其
 BetterMyau 本身是 GPL-3.0，与上述 GPL-3.0 库兼容；分发成品时须同时提供源码（脱敏源码包即可）。
 `myau/via/platform/ClientProviders.java` 中 BetaCraft 认证部分改编自 ViaForge（GPL-3.0）。
 
+
+## 跨版本的新版本资源（1.14.0 起）
+
+`src/main/resources/assets/bettermyau/`（26.3 的方块 / 物品 / 实体模型、贴图、音效和数据表）以及 `assets/minecraft/` 下的
+副手栏、盾牌槽、鞘翅、风弹、下界合金贴图，取自亿灵的 boop 客户端工程。按他留下的来源记录，这批资源来自三处，
+记录里明确写着「不代表有再分发权」：
+
+| 部分 | 来源 | 许可 |
+|---|---|---|
+| 新版方块 / 物品的模型与贴图、方块状态、音效、数据表 | 官方 Minecraft 26.3 客户端（经他的导入脚本转成 1.8 模型加载器能读的形式） | Mojang 的资源，未获再分发授权 |
+| 盾、锤、三叉戟、矛、弩的 1.8 适配模型 | EdMoonlight | GPL-3.0，全文见 `src/main/resources/META-INF/licenses/EdMoonlight-resource-source-LICENSE-GPL-3.0.txt` |
+| 鞘翅、盾牌底图、下界合金盔甲贴图，部分物品模型 | Unfair 客户端的资源目录 | 其本地副本没有许可证文件 |
+
+打进 jar 自用没有问题；公开发布（源码仓库或 Release）前需要先决定是否带上这些资源。不带时跨版本照常工作，
+新版本的方块、物品和音效退回 ViaBackwards 的 1.8 替身（各子功能缺文件时只停用自己）。

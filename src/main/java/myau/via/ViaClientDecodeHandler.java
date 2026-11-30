@@ -4,6 +4,8 @@ import com.viaversion.viabackwards.protocol.v1_20_2to1_20.storage.ConfigurationP
 import com.viaversion.viaversion.api.connection.ProtocolInfo;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.protocol.packet.State;
+import com.viaversion.viaversion.exception.CancelCodecException;
+import com.viaversion.viaversion.exception.CancelDecoderException;
 import com.viaversion.viaversion.platform.ViaDecodeHandler;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
@@ -36,16 +38,51 @@ final class ViaClientDecodeHandler extends ViaDecodeHandler {
 
     @Override
     protected void decode(ChannelHandlerContext ctx, ByteBuf bytebuf, List<Object> out) throws Exception {
+        ViaDiagnostics.frame(ctx.channel(), "IN before Via", bytebuf, false);
         if (session.configurationSince > 0 && session.configurationTrace.length() < 600) {
             // What the server sends while it configures (its own packet ids), for the log below.
             session.configurationTrace.append(String.format("%02x ", peekVarInt(bytebuf)));
         }
+        int first = out.size();
+        UserConnection previousPathDecode = ViaModernPathMapping.beginDecode(connection);
+        ViaModernBlockProtocol.Decode previousBlockDecode = ViaModernBlockProtocol.beginDecode(connection);
         try {
-            super.decode(ctx, bytebuf, out);
+            ViaModernVelocityProtocol.Motion modernMotion = ViaModernVelocityProtocol.capture(connection, bytebuf);
+            ByteBuf forge = ViaForgePayloadBridge.incoming(connection, bytebuf, ctx.alloc());
+            if (forge == null) {
+                super.decode(ctx, bytebuf, out);
+            } else {
+                try {
+                    if (!connection.checkIncomingPacket(bytebuf.readableBytes())) {
+                        throw CancelDecoderException.generate(null);
+                    }
+                } catch (Exception | Error failure) {
+                    forge.release();
+                    throw failure;
+                }
+                out.add(forge);
+            }
+            for (int i = first; i < out.size(); i++) {
+                if (out.get(i) instanceof ByteBuf) {
+                    ViaMovementPacketGuard.incoming(connection, (ByteBuf) out.get(i));
+                    ViaDiagnostics.frame(ctx.channel(), "IN after Via", (ByteBuf) out.get(i), false);
+                    out.set(i, ViaModernVelocityProtocol.preserve(modernMotion, (ByteBuf) out.get(i)));
+                }
+            }
+        } catch (Exception e) {
+            ViaDiagnostics.failure(ctx.channel(), "decode", e);
+            // Configuration packets are normally consumed with a cancellation exception.
+            // The scheduled login acknowledgement can have reset the client state since
+            // the login packet, so these packets must also restore the native PLAY state.
+            if (e instanceof CancelCodecException) configuring(connection, session, ctx.channel());
+            throw e;
         } finally {
+            ViaModernBlockProtocol.endDecode(previousBlockDecode);
+            ViaModernPathMapping.endDecode(previousPathDecode);
             // Also after packets ViaVersion keeps to itself (the one that finishes configuration is
             // such a packet): it leaves decode with an exception for those.
             report();
+            ViaDiagnostics.state(ctx.channel());
         }
         configuring(connection, session, ctx.channel());
     }
