@@ -3,6 +3,7 @@ package myau.module.modules;
 import myau.Myau;
 import myau.module.Module;
 import myau.property.properties.ModeProperty;
+import myau.ui.Lang;
 import myau.ui.glass.AugustusClickGui;
 import myau.ui.glass.ClickGuiBase;
 import myau.ui.glass.GlassClickGui;
@@ -24,6 +25,8 @@ public class GuiModule extends Module {
     /** Text of the Augustus layout: the client's smooth font, or Minecraft's own pixel font. */
     public final ModeProperty font = new ModeProperty("font", FONT_SMOOTH, new String[]{"SMOOTH", "MINECRAFT"},
             () -> this.style.getValue() == STYLE_AUGUSTUS);
+    /** Display language of the click GUI, the HUD module list and toggle notifications (see {@link Lang}). */
+    public final ModeProperty language = new ModeProperty("language", 0, Lang.CODES);
 
     private ClickGuiBase sidebar, panels, augustus;
 

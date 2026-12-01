@@ -23,13 +23,14 @@ import java.util.Set;
 
 /**
  * Antialiased text from the fonts installed on the machine (Segoe UI first, with a CJK
- * fallback). Glyphs are rasterised at the exact pixel size of the current {@link Draw#scale()},
+ * fallback and a Korean one after it, as the Chinese fonts have no Hangul). Glyphs are rasterised at the exact pixel size of the current {@link Draw#scale()},
  * so text stays sharp at every GUI scale. Colours are ARGB; "§" colour codes are honoured.
  */
 public final class SmoothFont {
     private static final String[] LATIN = {"Segoe UI", "SF Pro Text", "Helvetica Neue", "Inter", "Noto Sans"};
     private static final String[] LATIN_BOLD = {"Segoe UI Semibold", "SF Pro Text Semibold", "Inter SemiBold"};
     private static final String[] CJK = {"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC"};
+    private static final String[] HANGUL = {"Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Source Han Sans K", "Gulim"};
     private static final int[] CODES = {
             0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
             0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
@@ -82,7 +83,7 @@ public final class SmoothFont {
         float u0, v0, u1, v1, advance;
     }
 
-    private final Font primary, fallback, last;
+    private final Font primary, fallback, hangul, last;
     private final float unit;          // units per pixel
     private final int ascent, lineHeight, pageSize;
     private final Graphics2D metricsGraphics;
@@ -97,6 +98,8 @@ public final class SmoothFont {
         this.primary = latin != null ? latin : last;
         Font cjk = pick(CJK, bold ? Font.BOLD : Font.PLAIN, pixels);
         this.fallback = cjk != null ? cjk : last;
+        Font korean = pick(HANGUL, bold ? Font.BOLD : Font.PLAIN, pixels);
+        this.hangul = korean != null ? korean : last;
         this.unit = 1f / scale;
         this.pageSize = pixels > 40 ? 1024 : 512;
         BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
@@ -130,7 +133,7 @@ public final class SmoothFont {
     }
 
     private Glyph rasterise(char c) {
-        Font font = primary.canDisplay(c) ? primary : fallback.canDisplay(c) ? fallback : last;
+        Font font = primary.canDisplay(c) ? primary : fallback.canDisplay(c) ? fallback : hangul.canDisplay(c) ? hangul : last;
         String text = String.valueOf(c);
         FontMetrics metrics = metricsGraphics.getFontMetrics(font);
         float advance = (float) metrics.getStringBounds(text, metricsGraphics).getWidth();

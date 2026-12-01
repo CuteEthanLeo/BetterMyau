@@ -13,6 +13,7 @@ import myau.property.properties.PercentProperty;
 import myau.property.properties.TextProperty;
 import myau.ui.ClickGui;
 import myau.ui.GlassTheme;
+import myau.ui.Lang;
 import myau.ui.dataset.Slider;
 import myau.ui.dataset.impl.FloatSlider;
 import myau.ui.dataset.impl.IntSlider;
@@ -489,8 +490,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
     }
 
     protected static String label(String name) {
-        String text = name.replace('-', ' ').replace('_', ' ');
-        return text.isEmpty() ? text : Character.toUpperCase(text.charAt(0)) + text.substring(1);
+        return Lang.label(name);
     }
 
     // ================================================================ input
@@ -630,7 +630,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             drawActions(rx, yy, rw);
             yy += rowH + gap * 2 + 4;
             if (entries.isEmpty()) {
-                fSmall.drawCentered("No saved configs", rx + rw / 2, fSmall.centerY(yy, rowH) - 0.5f, pal.faint);
+                fSmall.drawCentered(Lang.ui("no_configs", "No saved configs"), rx + rw / 2, fSmall.centerY(yy, rowH) - 0.5f, pal.faint);
                 return;
             }
             long now = System.currentTimeMillis();
@@ -659,9 +659,9 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             Draw.circle(kx, mid, kr, 0xffffffff);
 
             SmoothFont font = compact ? fValue : fRow;
-            float end = font.draw("Auto-save", x + (compact ? 7 : 12), font.centerY(y, rowH) - 0.5f, Draw.mix(pal.muted, pal.text, Math.max(hot, amount)));
+            float end = font.draw(Lang.ui("auto_save", "Auto-save"), x + (compact ? 7 : 12), font.centerY(y, rowH) - 0.5f, Draw.mix(pal.muted, pal.text, Math.max(hot, amount)));
             if (!compact) {
-                String hint = on ? "Changes are written to the current config" : "Only saved when you press Save";
+                String hint = on ? Lang.ui("auto_save_on", "Changes are written to the current config") : Lang.ui("auto_save_off", "Only saved when you press Save");
                 if (sx - end - 16 > fTiny.width(hint)) fTiny.draw(hint, end + 8, fTiny.centerY(y, rowH), pal.faint);
             }
             hit(x, y, w, rowH, (cx, cy, button) -> {
@@ -679,11 +679,11 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
                 return;
             }
             float bw = (w - gap * 2) / 3f;
-            button(saveTouch, "Save", x, y, bw, () -> {
+            button(saveTouch, Lang.ui("save", "Save"), x, y, bw, () -> {
                 (ConfigManager.saveCurrent() ? UiSound.SUCCESS : UiSound.ERROR).play();
             });
-            button(newTouch, "New", x + bw + gap, y, bw, () -> beginEdit(newKey, "", this::createNamed));
-            button(folderTouch, "Folder", x + (bw + gap) * 2, y, bw, this::openFolder);
+            button(newTouch, Lang.ui("new", "New"), x + bw + gap, y, bw, () -> beginEdit(newKey, "", this::createNamed));
+            button(folderTouch, Lang.ui("folder", "Folder"), x + (bw + gap) * 2, y, bw, this::openFolder);
         }
 
         private void button(Interaction touch, String label, float x, float y, float w, Runnable action) {
@@ -709,7 +709,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             float tx = x + 7, ty = font.centerY(y, rowH) - 0.5f;
             if (editText.isEmpty()) {
                 Draw.pushClip(x + 2, y, w - 4, rowH);
-                font.draw(compact ? "Name, Enter" : "New config name (letters, digits, _ -), Enter to save", tx + 2, ty, pal.faint);
+                font.draw(compact ? Lang.ui("config_name_short", "Name, Enter") : Lang.ui("config_name", "New config name (letters, digits, _ -), Enter to save"), tx + 2, ty, pal.faint);
                 Draw.popClip();
             }
             drawEdit(editText, font, tx, y, w - 14, rowH, pal.text, true, false);
@@ -782,10 +782,10 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             String right;
             int rightColor;
             if (armed) {
-                right = compact ? "Delete?" : "Click again to delete";
+                right = compact ? Lang.ui("delete_short", "Delete?") : Lang.ui("delete_confirm", "Click again to delete");
                 rightColor = GlassTheme.BAD;
             } else if (current && ConfigManager.isDirty() && !ConfigManager.isAutoSave()) {
-                right = "unsaved";
+                right = Lang.ui("unsaved", "unsaved");
                 rightColor = GlassTheme.WARN;
             } else {
                 right = ago(now - entry.modified);
@@ -828,10 +828,10 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
 
         private String ago(long ms) {
             long s = Math.max(0, ms / 1000);
-            if (s < 45) return "just now";
-            if (s < 3600) return Math.max(1, s / 60) + "m ago";
-            if (s < 86400) return s / 3600 + "h ago";
-            return s / 86400 + "d ago";
+            if (s < 45) return Lang.ui("just_now", "just now");
+            if (s < 3600) return Lang.ui("minutes_ago", "%dm ago").replace("%d", String.valueOf(Math.max(1, s / 60)));
+            if (s < 86400) return Lang.ui("hours_ago", "%dh ago").replace("%d", String.valueOf(s / 3600));
+            return Lang.ui("days_ago", "%dd ago").replace("%d", String.valueOf(s / 86400));
         }
     }
 
@@ -885,7 +885,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
         }
 
         boolean matches(String query) {
-            return query.isEmpty() || nameLower.contains(query);
+            return query.isEmpty() || nameLower.contains(query) || Lang.matches(module, query);
         }
 
         /** Name of the bound key, or null when the module has none. */
@@ -970,7 +970,12 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
         }
 
         Row(Property<?> property) {
-            this(property, label(property.getName()));
+            this(property, null);
+        }
+
+        /** Shown name, looked up every frame so a language switch shows at once. */
+        String label() {
+            return label != null ? label : Lang.setting(property);
         }
 
         abstract float base();
@@ -994,7 +999,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
         void skip() { }
 
         void name(float x, float y, float h, float maxWidth) {
-            fValue.draw(fValue.trim(label, maxWidth), x + 8, fValue.centerY(y, h) - 0.5f, pal.muted);
+            fValue.draw(fValue.trim(label(), maxWidth), x + 8, fValue.centerY(y, h) - 0.5f, pal.muted);
         }
     }
 
@@ -1012,16 +1017,18 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
         final Interaction touch = new Interaction();
         int keyCode = Integer.MIN_VALUE;
         String keyName;
-        BindRow(Module module) { super(null, "Keybind"); this.module = module; }
+        BindRow(Module module) { super(null, null); this.module = module; }
+        @Override String label() { return Lang.ui("keybind", "Keybind"); }
         @Override float base() { return 19; }
         @Override void paint(float x, float y, float w) {
             name(x, y, 19, w * 0.5f);
             boolean listening = binding == module;
             if (module.getKey() != keyCode) {
                 keyCode = module.getKey();
-                keyName = keyCode == 0 ? "None" : KeyBindUtil.getKeyName(keyCode);
+                keyName = keyCode == 0 ? null : KeyBindUtil.getKeyName(keyCode);
             }
-            String text = listening ? "Esc to clear" : keyName == null ? "Unknown" : keyName;
+            String text = listening ? Lang.ui("esc_clear", "Esc to clear") : keyCode == 0 ? Lang.ui("none", "None")
+                    : keyName == null ? Lang.ui("unknown", "Unknown") : keyName;
             SmoothFont font = fSmall;
             float kw = Math.max(24, font.width(text) + 12), kx = x + w - 8 - kw, ky = y + 3, kh = 13;
             boolean hovered = over(kx, ky, kw, kh);
@@ -1168,7 +1175,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
         ModeRow(ModeProperty p) {
             super(p);
             mode = p;
-            options = p.getValuePrompt().split(", ");
+            options = p.getModes();
             selected = Anim.spring(p.getValue(), 0.3f, 0.72f);
         }
 
@@ -1186,7 +1193,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             float o = Anim.clamp01(open.value);
             SmoothFont font = fValue;
             int accent = pal.accentInk(GlassTheme.accent());
-            font.drawRight(font.trim(mode.getModeString(), w * 0.42f), x + w - 17, font.centerY(y, 17) - 0.5f, accent);
+            font.drawRight(font.trim(Lang.mode(mode), w * 0.42f), x + w - 17, font.centerY(y, 17) - 0.5f, accent);
             Draw.chevron(x + w - 10, y + 8.5f, 2.2f, 90 * o, 1, pal.muted);
             hit(x, y, w, 17, (cx, cy, button) -> {
                 if (button == 0) {
@@ -1230,7 +1237,7 @@ public abstract class ClickGuiBase extends ClickGui implements myau.util.ime.Tex
             for (int i = first; i <= last; i++) {
                 float oy = top + i * OPTION_H;
                 boolean lit = mode.getValue() == i || hoveredIndex == i;
-                font.draw(font.trim(options[i], w - 30), x + 19, font.centerY(oy, OPTION_H) - 0.5f, lit ? pal.text : pal.muted);
+                font.draw(font.trim(Lang.mode(mode, i), w - 30), x + 19, font.centerY(oy, OPTION_H) - 0.5f, lit ? pal.text : pal.muted);
                 final int index = i;
                 hit(x + 4, oy, w - 8, OPTION_H, (cx, cy, button) -> {
                     if (button == 0) {

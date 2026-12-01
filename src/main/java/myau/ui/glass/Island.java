@@ -289,7 +289,7 @@ public final class Island {
      * already on the island; flipping the same module again just flips the switch that is there.
      */
     public static void toggle(String module, boolean enabled) {
-        enqueue(new Event(module, enabled ? "Enabled" : "Disabled", enabled ? GlassTheme.OK : GlassTheme.BAD, 1.1f, true, enabled));
+        enqueue(new Event(module, enabled ? myau.ui.Lang.ui("enabled", "Enabled") : myau.ui.Lang.ui("disabled", "Disabled"), enabled ? GlassTheme.OK : GlassTheme.BAD, 1.1f, true, enabled));
     }
 
     private static void enqueue(Event event) {

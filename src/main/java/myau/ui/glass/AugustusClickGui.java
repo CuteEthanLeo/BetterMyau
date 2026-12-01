@@ -17,6 +17,7 @@ import myau.property.properties.PercentProperty;
 import myau.property.properties.TextProperty;
 import myau.ui.Component;
 import myau.ui.GlassTheme;
+import myau.ui.Lang;
 import myau.ui.components.CategoryComponent;
 import myau.ui.components.ModuleComponent;
 import myau.ui.dataset.Slider;
@@ -33,7 +34,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -64,6 +64,7 @@ public class AugustusClickGui extends ClickGuiBase {
     private final ConfigList configList = new ConfigList();
     private final Map<Property<?>, Slider> sliders = new HashMap<>();
     private final Map<ModeProperty, String[]> modeOptions = new HashMap<>();
+    private int modeOptionsLang = -1;
     private final Anim.Spring underlineX = Anim.spring(0, 0.25f, 0.85f), underlineW = Anim.spring(0, 0.25f, 0.85f);
     private final Anim.Smooth gripHot = new Anim.Smooth(0, 16);
 
@@ -223,7 +224,7 @@ public class AugustusClickGui extends ClickGuiBase {
         Draw.popTransform();
 
         Draw.pushAlpha(backdrop);
-        fTiny.drawRight("Left click: toggle   Right click: settings   Middle click: bind   Type to search",
+        fTiny.drawRight(Lang.ui("hint_modules", "Left click: toggle   Right click: settings   Middle click: bind   Type to search"),
                 sw - 10, sh - 10 - fTiny.height(), Draw.fade(pal.faint, 0.9f));
         Draw.popAlpha();
     }
@@ -233,7 +234,7 @@ public class AugustusClickGui extends ClickGuiBase {
         results.clear();
         for (Tab tab : tabs) {
             for (Module module : tab.modules) {
-                if (module.getName().toLowerCase(Locale.ROOT).contains(query)) results.add(module);
+                if (Lang.matches(module, query)) results.add(module);
             }
         }
         resultScroll.jump(0);
@@ -272,7 +273,7 @@ public class AugustusClickGui extends ClickGuiBase {
 
         // What is being searched, between the title and the buttons.
         if (!search.isEmpty()) {
-            String shown = "search: " + search;
+            String shown = Lang.ui("search_prefix", "search:") + " " + search;
             float right = wx + ww - 80;
             text.draw(text.trim(shown, Math.max(10, right - tx - 12)), Math.max(tx + 12, right - text.width(shown)), text.centerY(wy, TITLE_H), accent);
         }
@@ -372,7 +373,7 @@ public class AugustusClickGui extends ClickGuiBase {
         float tx = wx + 105, targetX = 0, targetW = 0;
         int count = tabs.size() + 1;
         for (int i = 0; i < count; i++) {
-            String name = i < tabs.size() ? tabs.get(i).name : CONFIGS;
+            String name = i < tabs.size() ? Lang.category(tabs.get(i).name) : Lang.ui("configs", CONFIGS);
             float tw = text.width(name) + 10;
             boolean current = i == selectedTab && !searching;
             boolean hovered = over(tx, band, tw, bandH);
@@ -416,7 +417,7 @@ public class AugustusClickGui extends ClickGuiBase {
 
         Draw.pushClip(lx, ly, lw, lh);
         scrollHit(lx, ly, lw, lh, notches -> scroller.nudge(-notches * ROW_H * 3));
-        if (shown.isEmpty()) text.draw(searching ? "No match" : "Empty", lx + 4, ly + 6, HINT);
+        if (shown.isEmpty()) text.draw(searching ? Lang.ui("no_match_short", "No match") : Lang.ui("empty", "Empty"), lx + 4, ly + 6, HINT);
         float top = ly + 4 - scroller.value;
         for (int i = 0; i < shown.size(); i++) {
             float ry = top + i * ROW_H;
@@ -438,7 +439,7 @@ public class AugustusClickGui extends ClickGuiBase {
             float ty = text.centerY(ry, 12);
             float nameX = lx + (current ? 12 : 4);
             if (current) text.draw(">", lx + 2, ty, accent);
-            text.draw(text.trim(module.getName(), lx + lw - 3 - nameX), nameX, ty, color);
+            text.draw(text.trim(Lang.module(module), lx + lw - 3 - nameX), nameX, ty, color);
             hit(lx, ry, lw, ROW_H, (cx, cy, button) -> {
                 if (button == 0) {
                     module.toggle();
@@ -477,7 +478,7 @@ public class AugustusClickGui extends ClickGuiBase {
 
     private int modeLines(ModeProperty mode, float w) {
         String[] options = options(mode);
-        float start = 6 + text.width(mode.getName() + ": "), cx = start;
+        float start = 6 + text.width(name(mode) + ": "), cx = start;
         int lines = 1;
         for (int i = 0; i < options.length; i++) {
             float itemW = text.width(options[i] + (i < options.length - 1 ? "," : ""));
@@ -491,12 +492,22 @@ public class AugustusClickGui extends ClickGuiBase {
     }
 
     private String[] options(ModeProperty mode) {
+        if (modeOptionsLang != Lang.index()) {
+            modeOptions.clear();
+            modeOptionsLang = Lang.index();
+        }
         String[] options = modeOptions.get(mode);
         if (options == null) {
-            options = mode.getValuePrompt().split(", ");
+            options = new String[mode.getModes().length];
+            for (int i = 0; i < options.length; i++) options[i] = Lang.mode(mode, i);
             modeOptions.put(mode, options);
         }
         return options;
+    }
+
+    /** A setting's name as this layout shows it: the plain name in English, else the translation. */
+    private static String name(Property<?> p) {
+        return Lang.english() ? p.getName() : Lang.setting(p);
     }
 
     private Slider slider(Property<?> p) {
@@ -513,7 +524,7 @@ public class AugustusClickGui extends ClickGuiBase {
     private void drawSettings() {
         float sx = wx + SETTINGS_X, sy = wy + SETTINGS_TOP, sw2 = ww - SETTINGS_X - 4, sh2 = wh - SETTINGS_TOP - 4;
         if (selected == null) {
-            String hint = "Right click a module to see its settings";
+            String hint = Lang.ui("augustus_hint", "Right click a module to see its settings");
             text.draw(text.trim(hint, sw2 - 8), sx + 6, sy + 6, HINT);
             return;
         }
@@ -529,7 +540,7 @@ public class AugustusClickGui extends ClickGuiBase {
         scrollHit(sx, sy, sw2, sh2, notches -> settingsScroll.nudge(-notches * 32));
         float y = sy + 4 - settingsScroll.value;
 
-        if (visible(y, 16, sy, sh2)) bold.draw(selected.getName(), sx + 4, bold.centerY(y, 16) - 1, accent);
+        if (visible(y, 16, sy, sh2)) bold.draw(Lang.module(selected), sx + 4, bold.centerY(y, 16) - 1, accent);
         y += 16;
         if (visible(y, 14, sy, sh2)) drawBind(sx, y);
         y += 14;
@@ -582,10 +593,10 @@ public class AugustusClickGui extends ClickGuiBase {
 
     private void drawBind(float x, float y) {
         Module module = selected;
-        float vx = label("Bind", x, y, 12);
+        float vx = label(Lang.ui("bind", "Bind"), x, y, 12);
         boolean listening = binding == module;
         int key = module.getKey();
-        String value = listening ? "Esc to clear" : key == 0 ? "None" : KeyBindUtil.getKeyName(key);
+        String value = listening ? Lang.ui("esc_clear", "Esc to clear") : key == 0 ? Lang.ui("none", "None") : KeyBindUtil.getKeyName(key);
         float vw = text.width(value);
         boolean hovered = over(x + 4, y, vx + vw + 4 - x - 4, 12);
         int accent = GlassTheme.accent();
@@ -602,9 +613,9 @@ public class AugustusClickGui extends ClickGuiBase {
 
     private void drawHidden(float x, float y) {
         Module module = selected;
-        float vx = label("Hidden", x, y, 12);
+        float vx = label(Lang.ui("hidden", "Hidden"), x, y, 12);
         boolean hidden = module.isHidden();
-        String value = String.valueOf(hidden);
+        String value = hidden ? Lang.ui("true", "true") : Lang.ui("false", "false");
         text.draw(value, vx, text.centerY(y, 12), hidden ? TRUE : FALSE);
         hit(x + 4, y, vx + text.width(value) + 4 - x - 4, 12, (cx, cy, button) -> {
             if (button != 0) return;
@@ -614,9 +625,9 @@ public class AugustusClickGui extends ClickGuiBase {
     }
 
     private void drawBoolean(BooleanProperty p, float x, float y, float w) {
-        float vx = label(p.getName(), x, y, 12);
+        float vx = label(name(p), x, y, 12);
         boolean on = p.getValue();
-        float end = text.draw(String.valueOf(on), vx, text.centerY(y, 12), on ? TRUE : FALSE);
+        float end = text.draw(on ? Lang.ui("true", "true") : Lang.ui("false", "false"), vx, text.centerY(y, 12), on ? TRUE : FALSE);
         if (over(x + 4, y, w - 8, 12)) Draw.rect(x + 4, y, end - x - 2, 12, 2, 0x10ffffff);
         hit(x + 4, y, w - 8, 12, (cx, cy, button) -> {
             if (button != 0) return;
@@ -627,7 +638,7 @@ public class AugustusClickGui extends ClickGuiBase {
 
     private void drawSlider(Property<?> p, float x, float y, float w, int accent) {
         Slider slider = slider(p);
-        float bx = label(p.getName(), x, y + 1, 13), by = y + 1, bh = 13;
+        float bx = label(name(p), x, y + 1, 13), by = y + 1, bh = 13;
         float barW = Math.min(BAR_W, Math.max(30, x + w - 8 - bx));
         double span = slider.getMax() - slider.getMin();
         float ratio = span <= 0 ? 0 : Anim.clamp01((float) ((slider.getInput() - slider.getMin()) / span));
@@ -664,8 +675,8 @@ public class AugustusClickGui extends ClickGuiBase {
 
     private void drawMode(ModeProperty mode, float x, float y, float w, int accent) {
         String[] options = options(mode);
-        float start = x + 6 + text.width(mode.getName() + ": ");
-        text.draw(mode.getName() + ":", x + 6, text.centerY(y, 12), LABEL);
+        float start = x + 6 + text.width(name(mode) + ": ");
+        text.draw(name(mode) + ":", x + 6, text.centerY(y, 12), LABEL);
         float cx = start, cy = y;
         int current = mode.getValue();
         for (int i = 0; i < options.length; i++) {
@@ -694,7 +705,7 @@ public class AugustusClickGui extends ClickGuiBase {
 
     private void drawColor(ColorProperty p, float x, float y, float w) {
         int rgb = 0xff000000 | (p.getValue() & 0xffffff);
-        text.draw(p.getName(), x + 6, text.centerY(y, 14), VALUE);
+        text.draw(name(p), x + 6, text.centerY(y, 14), VALUE);
         float swX = x + w - 22, swY = y + 2;
         String hex = String.format("#%06X", rgb & 0xffffff);
         text.draw(hex, swX - 4 - text.width(hex), text.centerY(y, 14), HINT);
@@ -727,8 +738,8 @@ public class AugustusClickGui extends ClickGuiBase {
     }
 
     private void drawText(TextProperty p, float x, float y, float w) {
-        float labelEnd = x + 6 + text.width(p.getName() + ": ");
-        text.draw(p.getName() + ":", x + 6, text.centerY(y + 1, 13), LABEL);
+        float labelEnd = x + 6 + text.width(name(p) + ": ");
+        text.draw(name(p) + ":", x + 6, text.centerY(y + 1, 13), LABEL);
         float fieldW = Math.max(20, Math.min(120, w - (labelEnd - x) - 12));
         float fx = labelEnd + 1, fy = y + 1, fh = 13;
         boolean editing = editingKey(p);
@@ -747,7 +758,7 @@ public class AugustusClickGui extends ClickGuiBase {
     }
 
     private void drawInfo(Property<?> p, float x, float y) {
-        float vx = label(p.getName(), x, y, 12);
+        float vx = label(name(p), x, y, 12);
         text.draw(String.valueOf(p.getValue()), vx, text.centerY(y, 12), VALUE);
     }
 

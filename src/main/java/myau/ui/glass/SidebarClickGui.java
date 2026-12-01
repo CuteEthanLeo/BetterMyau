@@ -10,6 +10,7 @@ import myau.module.Module;
 import myau.module.modules.GuiModule;
 import myau.ui.Component;
 import myau.ui.GlassTheme;
+import myau.ui.Lang;
 import myau.ui.components.CategoryComponent;
 import myau.ui.components.ModuleComponent;
 import myau.util.FileUtil;
@@ -46,7 +47,7 @@ public class SidebarClickGui extends ClickGuiBase {
     private float wx, wy, ww = 640, wh = 400;
     private boolean placed, moving, resizing;
     private int selected;
-    private String resultQuery, resultText = "";
+    private String resultQuery;
     private Card revealing;
     private SmoothFont fBig, fBrand, fCard;
     private String versionText;
@@ -179,8 +180,8 @@ public class SidebarClickGui extends ClickGuiBase {
 
         Draw.pushAlpha(backdrop);
         fTiny.drawRight(onConfigs() && !searching
-                        ? "Left click: load   Right click: delete   Type to search"
-                        : "Left click: toggle   Right click: settings   Middle click: bind   Type to search",
+                        ? Lang.ui("hint_configs", "Left click: load   Right click: delete   Type to search")
+                        : Lang.ui("hint_modules", "Left click: toggle   Right click: settings   Middle click: bind   Type to search"),
                 sw - 10, sh - 10 - fTiny.height(), Draw.fade(pal.faint, 0.9f));
         Draw.popAlpha();
     }
@@ -197,7 +198,6 @@ public class SidebarClickGui extends ClickGuiBase {
             }
             category.matchText = String.valueOf(category.matches);
         }
-        resultText = results.size() == 1 ? "1 result" : results.size() + " results";
         resultScroll.jump(0);
     }
 
@@ -237,7 +237,7 @@ public class SidebarClickGui extends ClickGuiBase {
             int color = current ? pal.text : Draw.mix(pal.muted, pal.text, hot);
             int tint = current ? pal.accentInk(GlassTheme.accent(category.index * 2L)) : color;
             icon(category.name, ix + 17, iy + ITEM_H / 2, tint);
-            fRow.draw(category.name, ix + 31, fRow.centerY(iy, ITEM_H) - 0.5f, color);
+            fRow.draw(Lang.category(category.name), ix + 31, fRow.centerY(iy, ITEM_H) - 0.5f, color);
             if (searching) {
                 if (category.matches > 0) fSmall.drawRight(category.matchText, ix + iw - 9, fSmall.centerY(iy, ITEM_H) - 0.5f, pal.accentInk(GlassTheme.accent()));
             } else {
@@ -262,7 +262,7 @@ public class SidebarClickGui extends ClickGuiBase {
             int color = current ? pal.text : Draw.mix(pal.muted, pal.text, hot);
             int tint = current ? pal.accentInk(GlassTheme.accent(index * 2L)) : color;
             icon(CONFIGS, ix + 17, iy + ITEM_H / 2, tint);
-            fRow.draw(CONFIGS, ix + 31, fRow.centerY(iy, ITEM_H) - 0.5f, color);
+            fRow.draw(Lang.ui("configs", CONFIGS), ix + 31, fRow.centerY(iy, ITEM_H) - 0.5f, color);
             if (ConfigManager.isDirty() && !ConfigManager.isAutoSave()) {
                 Draw.circle(ix + iw - 12, iy + ITEM_H / 2, 2.2f, GlassTheme.WARN);
             } else {
@@ -288,7 +288,7 @@ public class SidebarClickGui extends ClickGuiBase {
             Draw.outline(cx - 5, cy - 5, 10, 10, 5, 0.9f, color, color);
             SmoothFont q = SmoothFont.bold(6.5f);
             q.drawCentered("?", cx, q.centerY(cy - 5, 10) - 0.3f, color);
-            fSmall.draw("使用指南", gx + 31, fSmall.centerY(gy, gh) - 0.5f, color);
+            fSmall.draw(Lang.ui("guide", "使用指南"), gx + 31, fSmall.centerY(gy, gh) - 0.5f, color);
             Draw.chevron(gx + gw - 10 + hot * 1.5f, cy, 2.6f, 0, 1.1f, Draw.fade(color, 0.7f));
             hit(gx, gy, gw, gh, (cx2, cy2, button) -> {
                 if (button != 0) return;
@@ -302,7 +302,7 @@ public class SidebarClickGui extends ClickGuiBase {
         GuiModule gui = guiModule();
         if (gui == null) return;
         float by = y + wh - 44;
-        fTiny.draw("Theme", x + 14, by, pal.faint);
+        fTiny.draw(Lang.ui("theme", "Theme"), x + 14, by, pal.faint);
         // The other two layouts, right-aligned on the same line: "Panels · Augustus".
         float right = x + SIDE_W - 12;
         float augW = fTiny.width("Augustus"), dotW = fTiny.width(" · "), panW = fTiny.width("Panels");
@@ -385,14 +385,15 @@ public class SidebarClickGui extends ClickGuiBase {
         float x = wx + SIDE_W, w = ww - SIDE_W, y = wy;
         String title, subtitle;
         if (searching) {
-            title = "Search";
-            subtitle = resultText;
+            title = Lang.ui("search", "Search");
+            subtitle = results.size() == 1 ? Lang.ui("one_result", "1 result")
+                    : Lang.ui("results", "%d results").replace("%d", String.valueOf(results.size()));
         } else if (onConfigs()) {
-            title = CONFIGS;
+            title = Lang.ui("configs", CONFIGS);
             subtitle = configSummary();
         } else {
             Category category = categories.get(selected);
-            title = category.name;
+            title = Lang.category(category.name);
             subtitle = category.summaryText();
         }
         fBig.draw(title, x + PAD + 2, y + 10, pal.text);
@@ -410,7 +411,7 @@ public class SidebarClickGui extends ClickGuiBase {
         if (active) {
             drawEdit(search, fRow, fx + 23, fy, fw - 36, fh, pal.text, focused, false);
         } else {
-            fRow.draw("Search modules", fx + 23, ty, pal.faint);
+            fRow.draw(Lang.ui("search_modules", "Search modules"), fx + 23, ty, pal.faint);
             if (focused) drawEdit(search, fRow, fx + 23, fy, fw - 36, fh, pal.text, true, false);
         }
         Draw.rect(x + PAD, y + HEAD_H - 0.5f, w - PAD * 2, 0.5f, 0, pal.wash(0.09f));
@@ -420,11 +421,12 @@ public class SidebarClickGui extends ClickGuiBase {
 
     private String configSummary() {
         boolean dirty = ConfigManager.isDirty() && !ConfigManager.isAutoSave();
-        String key = ConfigManager.current() + '|' + ConfigManager.isAutoSave() + '|' + dirty;
+        String key = ConfigManager.current() + '|' + ConfigManager.isAutoSave() + '|' + dirty + '|' + Lang.index();
         if (!key.equals(configSummaryKey)) {
             configSummaryKey = key;
-            configSummary = "Current: " + ConfigManager.current()
-                    + (ConfigManager.isAutoSave() ? "  ·  auto-save on" : dirty ? "  ·  unsaved changes" : "  ·  auto-save off");
+            configSummary = Lang.ui("current_config", "Current: %s").replace("%s", ConfigManager.current())
+                    + "  ·  " + (ConfigManager.isAutoSave() ? Lang.ui("auto_save_on_short", "auto-save on")
+                    : dirty ? Lang.ui("unsaved_changes", "unsaved changes") : Lang.ui("auto_save_off_short", "auto-save off"));
         }
         return configSummary;
     }
@@ -495,7 +497,7 @@ public class SidebarClickGui extends ClickGuiBase {
         Draw.pushAlpha(appear);
         scrollHit(x, py, w, ph, notches -> scroller.nudge(-notches * 46f));
         if (shown.isEmpty()) {
-            fRow.drawCentered("No modules match", x + w / 2, py + ph / 2 - fRow.height(), pal.muted);
+            fRow.drawCentered(Lang.ui("no_match", "No modules match"), x + w / 2, py + ph / 2 - fRow.height(), pal.muted);
             fSmall.drawCentered("“" + search + "”", x + w / 2, py + ph / 2 + 2, pal.faint);
         }
         for (int i = 0; i < shown.size(); i++) {
@@ -576,7 +578,7 @@ public class SidebarClickGui extends ClickGuiBase {
         final List<Card> cards = new ArrayList<>();
         final Scroller scroller = new Scroller();
         final Interaction touch = new Interaction();
-        int matches, shownEnabled = -1;
+        int matches, shownEnabled = -1, shownLang = -1;
         String matchText = "", enabledText = "", summaryText = "";
 
         Category(CategoryComponent component, int index) {
@@ -590,10 +592,13 @@ public class SidebarClickGui extends ClickGuiBase {
         private void refresh() {
             int enabled = 0;
             for (Card card : cards) if (card.module.isEnabled()) enabled++;
-            if (enabled == shownEnabled) return;
+            int lang = Lang.index();
+            if (enabled == shownEnabled && lang == shownLang) return;
             shownEnabled = enabled;
+            shownLang = lang;
             enabledText = String.valueOf(enabled);
-            summaryText = enabled + " of " + cards.size() + " enabled";
+            summaryText = Lang.ui("enabled_of", "%d of %d enabled").replaceFirst("%d", String.valueOf(enabled))
+                    .replaceFirst("%d", String.valueOf(cards.size()));
         }
 
         String enabledText() {
@@ -675,7 +680,7 @@ public class SidebarClickGui extends ClickGuiBase {
             float right = sx - 7;
             float keyRight = right, keyWidth = 0;
             if (binding == module) {
-                String hint = "Esc to clear";
+                String hint = Lang.ui("esc_clear", "Esc to clear");
                 fTiny.drawRight(hint, right, fTiny.centerY(y, CARD_H) - 0.5f, pal.accentInk(GlassTheme.accent()));
                 right -= fTiny.width(hint) + 6;
             } else {
@@ -692,10 +697,11 @@ public class SidebarClickGui extends ClickGuiBase {
 
             int color = Draw.mix(Draw.mix(pal.muted, pal.text, hot), pal.text, on);
             float nameX = x + 12, room = right - nameX;
-            String name = fCard.trim(module.getName(), room);
+            String name = fCard.trim(Lang.module(module), room);
             float end = fCard.draw(name, nameX, fCard.centerY(y, CARD_H) - 0.5f, color);
-            if (tagged && right - end > fTiny.width(category.name) + 10) {
-                fTiny.draw(category.name, end + 7, fTiny.centerY(y, CARD_H), pal.faint);
+            String tag = Lang.category(category.name);
+            if (tagged && right - end > fTiny.width(tag) + 10) {
+                fTiny.draw(tag, end + 7, fTiny.centerY(y, CARD_H), pal.faint);
             }
 
             float keyLeft = keyRight - keyWidth;

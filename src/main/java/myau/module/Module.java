@@ -86,7 +86,7 @@ public abstract class Module {
         try {
             HUD hud = (HUD) Myau.moduleManager.modules.get(HUD.class);
             if (hud != null && hud.isEnabled() && hud.toggleAlerts.getValue()) {
-                HUD.showNotification(this.name, enabled);
+                HUD.showNotification(myau.ui.Lang.module(this), enabled);
             }
         } catch (Exception e) {
             Myau.LOGGER.warn("Failed to show toggle notification for {}", this.name, e);

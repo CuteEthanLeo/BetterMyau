@@ -8,6 +8,7 @@ import myau.Myau;
 import myau.module.Module;
 import myau.ui.Component;
 import myau.ui.GlassTheme;
+import myau.ui.Lang;
 import myau.ui.components.CategoryComponent;
 import myau.ui.components.ModuleComponent;
 import myau.util.FileUtil;
@@ -135,39 +136,41 @@ public class GlassClickGui extends ClickGuiBase {
         drawSearch(backdrop);
         float end = fTiny.draw(versionText, 10, sh - 10 - fTiny.height(), Draw.fade(pal.muted, 0.75f));
         // The way to the other layout, for whoever has not found the setting yet.
-        float linkW = fTiny.width("Sidebar layout"), linkY = sh - 10 - fTiny.height();
+        String sidebarLink = Lang.ui("sidebar_layout", "Sidebar layout"), augustusLinkText = Lang.ui("augustus_layout", "Augustus layout");
+        float linkW = fTiny.width(sidebarLink), linkY = sh - 10 - fTiny.height();
         boolean linkHover = over(end + 8, linkY - 3, linkW + 8, fTiny.height() + 6);
-        float linkEnd = fTiny.draw("Sidebar layout", end + 12, linkY, Draw.mix(pal.faint, pal.text, layoutLink.update(linkHover, dt)));
+        float linkEnd = fTiny.draw(sidebarLink, end + 12, linkY, Draw.mix(pal.faint, pal.text, layoutLink.update(linkHover, dt)));
         hit(end + 8, linkY - 3, linkW + 8, fTiny.height() + 6, (cx, cy, button) -> {
             if (button != 0 || guiModule() == null) return;
             guiModule().style.setValue(myau.module.modules.GuiModule.STYLE_SIDEBAR);
             UiSound.CLICK.play();
         });
-        float augW = fTiny.width("Augustus layout"), augX = linkEnd + 10;
+        float augW = fTiny.width(augustusLinkText), augX = linkEnd + 10;
         boolean augHover = over(augX - 4, linkY - 3, augW + 8, fTiny.height() + 6);
-        linkEnd = fTiny.draw("Augustus layout", augX, linkY, Draw.mix(pal.faint, pal.text, augustusLink.update(augHover, dt)));
+        linkEnd = fTiny.draw(augustusLinkText, augX, linkY, Draw.mix(pal.faint, pal.text, augustusLink.update(augHover, dt)));
         hit(augX - 4, linkY - 3, augW + 8, fTiny.height() + 6, (cx, cy, button) -> {
             if (button != 0 || guiModule() == null) return;
             guiModule().style.setValue(myau.module.modules.GuiModule.STYLE_AUGUSTUS);
             UiSound.CLICK.play();
         });
         // And the guide, as a small capsule after it.
-        float gx = linkEnd + 10, gw = fTiny.width("? 使用指南") + 14, gh = fTiny.height() + 7, gy = linkY - 3.5f;
+        String guideText = "? " + Lang.ui("guide", "使用指南");
+        float gx = linkEnd + 10, gw = fTiny.width(guideText) + 14, gh = fTiny.height() + 7, gy = linkY - 3.5f;
         boolean guideHover = over(gx, gy, gw, gh);
         float gh2 = guideLink.update(guideHover, dt);
         Draw.rect(gx, gy, gw, gh, gh / 2, pal.wash(0.06f + 0.08f * gh2));
-        fTiny.draw("? 使用指南", gx + 7, linkY, Draw.mix(pal.muted, pal.text, gh2));
+        fTiny.draw(guideText, gx + 7, linkY, Draw.mix(pal.muted, pal.text, gh2));
         hit(gx, gy, gw, gh, (cx, cy, button) -> {
             if (button != 0) return;
             UiSound.CLICK.play();
             mc.displayGuiScreen(new myau.guide.GuideScreen(this));
         });
-        fTiny.drawRight("Left click: toggle   Right click: settings   Middle click: bind   Type to search",
+        fTiny.drawRight(Lang.ui("hint_modules", "Left click: toggle   Right click: settings   Middle click: bind   Type to search"),
                 sw - 10, sh - 10 - fTiny.height(), Draw.fade(pal.faint, 0.9f));
         Draw.popAlpha();
     }
 
-    private int matchCount = -1;
+    private int matchCount = -1, matchLang = -1;
     private String matchQuery, matchText = "";
 
     private void drawSearch(float appear) {
@@ -188,20 +191,19 @@ public class GlassClickGui extends ClickGuiBase {
         float ty = font.centerY(y, h) - 0.5f;
         if (active) {
             drawEdit(search, font, x + 23, y, w - 70, h, pal.text, focused, false);
-            if (!query.equals(matchQuery)) {
+            if (!query.equals(matchQuery) || matchLang != Lang.index()) {
                 // Counted when the text changes, not every frame.
                 matchQuery = query;
+                matchLang = Lang.index();
                 int matches = 0;
                 for (Panel panel : panels) for (Entry entry : panel.entries) if (entry.matches(query)) matches++;
-                if (matches != matchCount) {
-                    matchCount = matches;
-                    matchText = matches + " found";
-                }
+                matchCount = matches;
+                matchText = Lang.ui("found", "%d found").replace("%d", String.valueOf(matches));
             }
             fSmall.drawRight(matchText, x + w - 11, fSmall.centerY(y, h) - 0.5f, pal.faint);
         } else {
             matchQuery = null;
-            font.draw("Search modules", x + 23, ty, pal.faint);
+            font.draw(Lang.ui("search_modules", "Search modules"), x + 23, ty, pal.faint);
             if (focused) drawEdit(search, font, x + 23, y, w - 70, h, pal.text, true, false);
         }
     }
@@ -337,7 +339,7 @@ public class GlassClickGui extends ClickGuiBase {
             int accent = pal.accentInk(GlassTheme.accent(rank * 2L));
             glow(x + 10, y + HEADER_H / 2 - 2.5f, 5, 5, 2.5f, 5, Draw.alpha(accent, 0.55f));
             Draw.circle(x + 12.5f, y + HEADER_H / 2, 2.5f, accent);
-            fTitle.draw(name, x + 21, fTitle.centerY(y, HEADER_H) - 0.5f, pal.text);
+            fTitle.draw(configs != null ? Lang.ui("configs", name) : Lang.category(name), x + 21, fTitle.centerY(y, HEADER_H) - 0.5f, pal.text);
             if (enabled != countEnabled) {
                 countEnabled = enabled;
                 countText = configs != null ? String.valueOf(enabled) : enabled + "/" + entries.size();
@@ -438,7 +440,7 @@ public class GlassClickGui extends ClickGuiBase {
             float open = Anim.clamp01(expand.value);
             float right = rx + rw - 15;
             if (binding == module) {
-                String hint = "Esc to clear";
+                String hint = Lang.ui("esc_clear", "Esc to clear");
                 fTiny.drawRight(hint, right, fTiny.centerY(ry, rh) - 0.5f, Draw.fade(color, 0.85f));
                 right -= fTiny.width(hint) + 4;
             } else {
@@ -448,7 +450,7 @@ public class GlassClickGui extends ClickGuiBase {
                     right -= fTiny.width(key) + 4;
                 }
             }
-            font.draw(font.trim(module.getName(), right - rx - 8), rx + 8, ty, color);
+            font.draw(font.trim(Lang.module(module), right - rx - 8), rx + 8, ty, color);
             Draw.chevron(rx + rw - 8, ry + rh / 2, 2.4f, 90 * open, 1, Draw.fade(color, 0.45f + 0.4f * hot));
             Draw.popTransform();
             hit(rx, ry, rw, rh, (cx, cy, button) -> {

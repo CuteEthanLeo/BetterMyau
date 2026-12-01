@@ -154,7 +154,7 @@ public class HUD extends Module {
             myau.ui.glass.Island.toggle(moduleName, enabled);
         }
         if (mode != 0 || !island) {
-            notifications.add(new Notification(moduleName, enabled ? "Enabled" : "Disabled", enabled));
+            notifications.add(new Notification(moduleName, enabled ? myau.ui.Lang.ui("enabled", "Enabled") : myau.ui.Lang.ui("disabled", "Disabled"), enabled));
         }
     }
 
@@ -249,7 +249,7 @@ public class HUD extends Module {
     }
 
     private String getModuleName(Module module) {
-        String moduleName = module.getName();
+        String moduleName = myau.ui.Lang.module(module);
         if (this.lowerCase.getValue()) {
             moduleName = moduleName.toLowerCase(Locale.ROOT);
         }
@@ -257,11 +257,12 @@ public class HUD extends Module {
     }
 
     private String[] getModuleSuffix(Module module) {
-        String[] moduleSuffix = module.getSuffix();
-        if (this.lowerCase.getValue()) {
-            for (int i = 0; i < moduleSuffix.length; i++) {
-                moduleSuffix[i] = moduleSuffix[i].toLowerCase();
-            }
+        String[] suffix = module.getSuffix();
+        // A copy: a module may hand out the same array every frame.
+        String[] moduleSuffix = new String[suffix.length];
+        for (int i = 0; i < suffix.length; i++) {
+            moduleSuffix[i] = myau.ui.Lang.suffix(suffix[i]);
+            if (this.lowerCase.getValue()) moduleSuffix[i] = moduleSuffix[i].toLowerCase();
         }
         return moduleSuffix;
     }

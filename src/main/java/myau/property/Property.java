@@ -62,6 +62,10 @@ public abstract class Property<T> {
     public void parseString() {
     }
 
+    public Module getOwner() {
+        return this.owner;
+    }
+
     public void setOwner(Module module) {
         this.owner = module;
     }
