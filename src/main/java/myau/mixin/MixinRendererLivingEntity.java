@@ -6,7 +6,8 @@ import myau.event.types.EventType;
 import myau.events.RenderLivingEvent;
 import myau.module.modules.ESP;
 import myau.module.modules.NameTags;
-import myau.module.modules.PerformanceOptimizer;
+import myau.util.perf.OcclusionCuller;
+import myau.util.perf.RenderTracker;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.renderer.entity.RendererLivingEntity;
@@ -34,13 +35,19 @@ public abstract class MixinRendererLivingEntity<T extends EntityLivingBase> exte
             at = {@At("HEAD")},
             cancellable = true
     )
-    private void doRender(T entityLivingBase, double double2, double double3, double double4, float float5, float float6, CallbackInfo callbackInfo) {
-        // 性能优化：视线盲区实体暴力剔除
-        PerformanceOptimizer opt = (PerformanceOptimizer) Myau.moduleManager.modules.get(PerformanceOptimizer.class);
-        if (opt != null && !opt.shouldRenderEntity(entityLivingBase)) {
+    private void doRender(T entityLivingBase, double x, double y, double z, float yaw, float partialTicks, CallbackInfo callbackInfo) {
+        // ESP is drawing its glow mask: none of the per-entity hooks belong to that draw.
+        if (RenderTracker.maskPass) {
+            return;
+        }
+        // Completely hidden behind blocks: the body is skipped, the name tag still shows
+        // through walls exactly as vanilla draws it.
+        if (OcclusionCuller.isCulled(entityLivingBase)) {
+            this.renderName(entityLivingBase, x, y, z);
             callbackInfo.cancel();
             return;
         }
+        RenderTracker.markRendered(entityLivingBase);
         EventManager.call(new RenderLivingEvent(EventType.PRE, entityLivingBase));
     }
 
@@ -48,7 +55,10 @@ public abstract class MixinRendererLivingEntity<T extends EntityLivingBase> exte
             method = {"doRender(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V"},
             at = {@At("RETURN")}
     )
-    private void postRender(T entityLivingBase, double double2, double double3, double double4, float float5, float float6, CallbackInfo callbackInfo) {
+    private void postRender(T entityLivingBase, double x, double y, double z, float yaw, float partialTicks, CallbackInfo callbackInfo) {
+        if (RenderTracker.maskPass) {
+            return;
+        }
         EventManager.call(new RenderLivingEvent(EventType.POST, entityLivingBase));
     }
 
@@ -58,6 +68,10 @@ public abstract class MixinRendererLivingEntity<T extends EntityLivingBase> exte
             cancellable = true
     )
     private void canRenderName(T entityLivingBase, CallbackInfoReturnable<Boolean> callbackInfoReturnable) {
+        if (RenderTracker.maskPass) {
+            callbackInfoReturnable.setReturnValue(false);
+            return;
+        }
         if (Myau.moduleManager != null) {
             NameTags nameTags = (NameTags) Myau.moduleManager.modules.get(NameTags.class);
             if (nameTags.isEnabled() && nameTags.shouldRenderTags(entityLivingBase)) {

@@ -2,6 +2,9 @@ package myau.ui.glass;
 
 import myau.Myau;
 import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.WorldRenderer;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -20,6 +23,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Antialiased text from the fonts installed on the machine (Segoe UI first, with a CJK
@@ -126,17 +132,37 @@ public final class SmoothFont {
     private Glyph glyph(char c) {
         Glyph glyph = c < 256 ? ascii[c] : others.get(c);
         if (glyph == null) {
-            glyph = rasterise(c);
-            if (c < 256) ascii[c] = glyph; else others.put(c, glyph);
+            glyph = upload(raster(c, metricsGraphics));
+            store(c, glyph);
         }
         return glyph;
     }
 
-    private Glyph rasterise(char c) {
+    private void store(char c, Glyph glyph) {
+        if (c < 256) ascii[c] = glyph; else others.put(c, glyph);
+    }
+
+    private boolean has(char c) {
+        return c < 256 ? ascii[c] != null : others.containsKey(c);
+    }
+
+    /** A glyph's pixels, made by AWT; no GL, so it may be built on any thread. */
+    private static final class Raster {
+        char c;
+        int width, height;
+        float advance;
+        ByteBuffer pixels;
+    }
+
+    /**
+     * Rasterises one character. Only touches immutable fonts and the given metrics context, so
+     * the background thread can run it with its own context.
+     */
+    private Raster raster(char c, Graphics2D metricsContext) {
         Font font = primary.canDisplay(c) ? primary : fallback.canDisplay(c) ? fallback : hangul.canDisplay(c) ? hangul : last;
         String text = String.valueOf(c);
-        FontMetrics metrics = metricsGraphics.getFontMetrics(font);
-        float advance = (float) metrics.getStringBounds(text, metricsGraphics).getWidth();
+        FontMetrics metrics = metricsContext.getFontMetrics(font);
+        float advance = (float) metrics.getStringBounds(text, metricsContext).getWidth();
         int width = (int) Math.ceil(advance) + PAD * 2, height = lineHeight + PAD * 2;
 
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
@@ -150,6 +176,18 @@ public final class SmoothFont {
         for (int pixel : pixels) buffer.put((byte) 255).put((byte) 255).put((byte) 255).put((byte) (pixel >>> 24));
         buffer.flip();
 
+        Raster raster = new Raster();
+        raster.c = c;
+        raster.width = width;
+        raster.height = height;
+        raster.advance = advance;
+        raster.pixels = buffer;
+        return raster;
+    }
+
+    /** Puts a rasterised glyph into the atlas (render thread). */
+    private Glyph upload(Raster raster) {
+        int width = raster.width, height = raster.height;
         Page page = pages.isEmpty() ? null : pages.get(pages.size() - 1);
         if (page != null && page.x + width > pageSize) {
             page.x = 0;
@@ -172,13 +210,13 @@ public final class SmoothFont {
         GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
-        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, page.x, page.y, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
+        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, page.x, page.y, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, raster.pixels);
 
         Glyph glyph = new Glyph();
         glyph.texture = page.texture;
         glyph.width = width;
         glyph.height = height;
-        glyph.advance = advance;
+        glyph.advance = raster.advance;
         glyph.u0 = page.x / (float) pageSize;
         glyph.v0 = page.y / (float) pageSize;
         glyph.u1 = (page.x + width) / (float) pageSize;
@@ -186,6 +224,69 @@ public final class SmoothFont {
         page.x += width;
         page.rowHeight = Math.max(page.rowHeight, height);
         return glyph;
+    }
+
+    // ---------------------------------------------------------------- background rasterising
+
+    // One low-priority thread for all fonts: AWT text rendering is the slow part of a new glyph
+    // (about 50 us each), the atlas upload after it is cheap.
+    private static final ExecutorService RASTER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "BetterMyau-GlyphRaster");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
+    /** Rasterised off-thread, waiting for the render thread to upload them. */
+    private final ConcurrentLinkedQueue<Raster> ready = new ConcurrentLinkedQueue<>();
+    /** Characters handed to the background thread and not uploaded yet (render thread only). */
+    private final Set<Character> pending = new HashSet<>();
+
+    /**
+     * Rasterises the characters of {@code text} this font lacks on a background thread; they are
+     * uploaded on a later draw or measure. A character needed before then is still rasterised
+     * on the spot, so nothing is ever drawn missing.
+     */
+    public void prefetch(String text) {
+        if (text == null || text.isEmpty()) return;
+        drainReady();
+        StringBuilder wanted = null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (has(c) || !pending.add(c)) continue;
+            if (wanted == null) wanted = new StringBuilder();
+            wanted.append(c);
+        }
+        if (wanted == null) return;
+        final String chars = wanted.toString();
+        try {
+            RASTER.execute(() -> {
+                Graphics2D context = hints(new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).createGraphics());
+                try {
+                    for (int i = 0; i < chars.length(); i++) {
+                        try {
+                            ready.add(raster(chars.charAt(i), context));
+                        } catch (Throwable ignored) {
+                            // Left pending: the render thread rasterises it when it is needed.
+                        }
+                    }
+                } finally {
+                    context.dispose();
+                }
+            });
+        } catch (RuntimeException e) {
+            for (int i = 0; i < chars.length(); i++) pending.remove(chars.charAt(i));
+        }
+    }
+
+    /** Uploads glyphs the background thread has finished (render thread). */
+    private void drainReady() {
+        if (ready.isEmpty()) return;
+        Raster raster;
+        while ((raster = ready.poll()) != null) {
+            pending.remove(raster.c);
+            if (!has(raster.c)) store(raster.c, upload(raster));
+        }
     }
 
     /** Line height in units. */
@@ -222,6 +323,7 @@ public final class SmoothFont {
 
     public float width(String text) {
         if (text == null) return 0;
+        drainReady();
         text = filter(text);
         float width = 0;
         for (int i = 0; i < text.length(); i++) {
@@ -286,6 +388,43 @@ public final class SmoothFont {
     }
 
     /**
+     * {@link #draw(String, float, float, int)} for text that has already been through
+     * {@link #filter(String)} (callers that cache the filtered text, so NickHider's
+     * substitution is neither run every frame nor applied twice).
+     */
+    public float drawPrefiltered(String shown, float x, float y, int color) {
+        float halo = myau.ui.GlassTheme.inkHalo();
+        if (halo > 0 && shown != null && !shown.isEmpty()) {
+            float light = ((color >> 16 & 255) * 0.2126f + (color >> 8 & 255) * 0.7152f + (color & 255) * 0.0722f) / 255f;
+            float a = (color >>> 24) / 255f * halo;
+            if (light > 0.45f && a > 0.01f) {
+                drawHalo(shown, x, y, a);
+                return drawFiltered(shown, x, y, color, true);
+            }
+        }
+        return drawFiltered(shown, x, y, color, true);
+    }
+
+    /** {@link #drawShadowed(String, float, float, int)} for already filtered text. */
+    public void drawShadowedPrefiltered(String shown, float x, float y, int color) {
+        drawFiltered(shown, x, y + 0.5f, Draw.fade(0xff000000, (color >>> 24) / 255f * 0.45f), false);
+        drawFiltered(shown, x, y, color, true);
+    }
+
+    /** {@link #width(String)} for already filtered text. */
+    public float widthPrefiltered(String shown) {
+        if (shown == null) return 0;
+        drainReady();
+        float width = 0;
+        for (int i = 0; i < shown.length(); i++) {
+            char c = shown.charAt(i);
+            if (c == '§' && i + 1 < shown.length()) { i++; continue; }
+            width += glyph(c).advance;
+        }
+        return width * unit;
+    }
+
+    /**
      * The three halo copies in one pass: every glyph is emitted three times, each copy from its own
      * rounded start, exactly where three separate draws would put it. Black blended over the
      * scene gives the same result in any order, so the pixels match drawing the copies one by one.
@@ -304,6 +443,7 @@ public final class SmoothFont {
             copies++;
         }
         if (copies == 0) return;
+        drainReady();
         for (int i = 0; i < text.length(); i++) glyph(text.charAt(i));
 
         Draw.fixedFunction();
@@ -312,6 +452,8 @@ public final class SmoothFont {
         GlStateManager.disableAlpha();
         GlStateManager.enableTexture2D();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        for (int k = 0; k < copies; k++) haloA[k] = alpha255(haloAlpha[k]);
+        WorldRenderer wr = TESS.getWorldRenderer();
         int bound = -1;
         boolean drawing = false;
         for (int i = 0; i < text.length(); i++) {
@@ -322,24 +464,19 @@ public final class SmoothFont {
             }
             Glyph glyph = glyph(c);
             if (glyph.texture != bound) {
-                if (drawing) GL11.glEnd();
+                if (drawing) TESS.draw();
                 GlStateManager.bindTexture(glyph.texture);
                 bound = glyph.texture;
-                GL11.glBegin(GL11.GL_QUADS);
+                wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
                 drawing = true;
             }
             for (int k = 0; k < copies; k++) {
-                GL11.glColor4f(0, 0, 0, haloAlpha[k]);
                 float x0 = (Math.round(haloPen[k]) - PAD) * unit, y0 = haloTop[k] * unit;
-                float x1 = x0 + glyph.width * unit, y1 = y0 + glyph.height * unit;
-                GL11.glTexCoord2f(glyph.u0, glyph.v1); GL11.glVertex2f(x0, y1);
-                GL11.glTexCoord2f(glyph.u1, glyph.v1); GL11.glVertex2f(x1, y1);
-                GL11.glTexCoord2f(glyph.u1, glyph.v0); GL11.glVertex2f(x1, y0);
-                GL11.glTexCoord2f(glyph.u0, glyph.v0); GL11.glVertex2f(x0, y0);
+                quad(wr, glyph, x0, y0, 0, 0, 0, haloA[k]);
                 haloPen[k] += glyph.advance;
             }
         }
-        if (drawing) GL11.glEnd();
+        if (drawing) TESS.draw();
         if (Draw.batching()) {
             Draw.holdState();
             return;
@@ -350,6 +487,26 @@ public final class SmoothFont {
         GlStateManager.color(1, 1, 1, 1);
     }
 
+    // Text goes through vertex arrays: one draw per string and glyph page instead of eight
+    // immediate-mode GL calls per glyph. The colour is per vertex (same values the old
+    // glColor4f calls set), so the pixels do not change. A private tessellator, so text can
+    // never collide with someone else's half-built vanilla buffer.
+    private static final Tessellator TESS = new Tessellator(16384);
+    private final int[] haloA = new int[3];
+
+    private static int alpha255(float alpha) {
+        return Math.max(0, Math.min(255, Math.round(alpha * 255f)));
+    }
+
+    /** One glyph quad, in the same corner order the immediate-mode code used. */
+    private void quad(WorldRenderer wr, Glyph glyph, float x0, float y0, int r, int g, int b, int a) {
+        float x1 = x0 + glyph.width * unit, y1 = y0 + glyph.height * unit;
+        wr.pos(x0, y1, 0).tex(glyph.u0, glyph.v1).color(r, g, b, a).endVertex();
+        wr.pos(x1, y1, 0).tex(glyph.u1, glyph.v1).color(r, g, b, a).endVertex();
+        wr.pos(x1, y0, 0).tex(glyph.u1, glyph.v0).color(r, g, b, a).endVertex();
+        wr.pos(x0, y0, 0).tex(glyph.u0, glyph.v0).color(r, g, b, a).endVertex();
+    }
+
     private float draw(String text, float x, float y, int color, boolean codes) {
         return drawFiltered(filter(text), x, y, color, codes);
     }
@@ -358,11 +515,12 @@ public final class SmoothFont {
         if (text == null || text.isEmpty()) return x;
         float alpha = (color >>> 24) / 255f * Draw.alpha();
         if (alpha <= 0.003f) return x + width(text);
+        drainReady();
         for (int i = 0; i < text.length(); i++) glyph(text.charAt(i));
 
         float scale = 1f / unit;
         float pen = Math.round(x * scale), top = Math.round(y * scale) - PAD;
-        float r = (color >> 16 & 255) / 255f, g = (color >> 8 & 255) / 255f, b = (color & 255) / 255f;
+        int r = color >> 16 & 255, g = color >> 8 & 255, b = color & 255, a = alpha255(alpha);
 
         Draw.fixedFunction();
         if (Draw.PERF) Draw.statTexts++;
@@ -370,6 +528,7 @@ public final class SmoothFont {
         GlStateManager.disableAlpha();
         GlStateManager.enableTexture2D();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        WorldRenderer wr = TESS.getWorldRenderer();
         int bound = -1;
         boolean drawing = false;
         for (int i = 0; i < text.length(); i++) {
@@ -379,30 +538,24 @@ public final class SmoothFont {
                 if (codes) {
                     int rgb = code >= 0 ? CODES[code] : color;
                     if (code >= 0 || Character.toLowerCase(text.charAt(i)) == 'r') {
-                        r = (rgb >> 16 & 255) / 255f; g = (rgb >> 8 & 255) / 255f; b = (rgb & 255) / 255f;
-                        if (drawing) GL11.glColor4f(r, g, b, alpha);
+                        r = rgb >> 16 & 255; g = rgb >> 8 & 255; b = rgb & 255;
                     }
                 }
                 continue;
             }
             Glyph glyph = glyph(c);
             if (glyph.texture != bound) {
-                if (drawing) GL11.glEnd();
+                if (drawing) TESS.draw();
                 GlStateManager.bindTexture(glyph.texture);
                 bound = glyph.texture;
-                GL11.glBegin(GL11.GL_QUADS);
-                GL11.glColor4f(r, g, b, alpha);
+                wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
                 drawing = true;
             }
             float x0 = (Math.round(pen) - PAD) * unit, y0 = top * unit;
-            float x1 = x0 + glyph.width * unit, y1 = y0 + glyph.height * unit;
-            GL11.glTexCoord2f(glyph.u0, glyph.v1); GL11.glVertex2f(x0, y1);
-            GL11.glTexCoord2f(glyph.u1, glyph.v1); GL11.glVertex2f(x1, y1);
-            GL11.glTexCoord2f(glyph.u1, glyph.v0); GL11.glVertex2f(x1, y0);
-            GL11.glTexCoord2f(glyph.u0, glyph.v0); GL11.glVertex2f(x0, y0);
+            quad(wr, glyph, x0, y0, r, g, b, a);
             pen += glyph.advance;
         }
-        if (drawing) GL11.glEnd();
+        if (drawing) TESS.draw();
         if (Draw.batching()) {
             Draw.holdState();
             return pen * unit;

@@ -218,6 +218,8 @@ public class ESP extends Module {
         this.outline = false;
         this.glow = false;
         GlStateManager.pushMatrix();
+        // Per-entity hooks (Chams, name tags, culling, the rendered set) ignore these draws.
+        myau.util.perf.RenderTracker.maskPass = true;
         try {
             this.glowShader.use();
             for (EntityPlayer player : this.targets) {
@@ -236,6 +238,7 @@ public class ESP extends Module {
                 Myau.LOGGER.error("[ESP] outline drawing failed (logged once)", e);
             }
         } finally {
+            myau.util.perf.RenderTracker.maskPass = false;
             this.glowShader.stop();
             this.glow = true;
             this.outline = true;
@@ -255,10 +258,10 @@ public class ESP extends Module {
      * boxes covering most of the screen.
      */
     private void projectFrames(float partial, double renderX, double renderY, double renderZ) {
-        modelView.clear(); projection.clear(); viewport.clear();
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelView);
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projection);
-        GL11.glGetInteger(GL11.GL_VIEWPORT, viewport);
+        // The world camera matrices vanilla already read this frame: no GL query (it would stall).
+        myau.ui.glass.GlCache.copyModelView(modelView);
+        myau.ui.glass.GlCache.copyProjection(projection);
+        myau.ui.glass.GlCache.copyViewport(viewport);
         float screenW = mc.displayWidth, screenH = mc.displayHeight;
 
         outer:

@@ -4,8 +4,13 @@ import myau.event.EventTarget;
 import myau.events.RenderLivingEvent;
 import myau.module.Module;
 import myau.util.TeamUtil;
+import myau.util.perf.RenderTracker;
 import myau.property.properties.BooleanProperty;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.culling.ICamera;
+import net.minecraft.client.renderer.entity.RenderManager;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.boss.EntityDragon;
 import net.minecraft.entity.boss.EntityWither;
@@ -66,6 +71,40 @@ public class Chams extends Module {
 
     public Chams() {
         super("Chams", false);
+    }
+
+    /**
+     * Draws the Chams targets vanilla skipped this frame because their chunk section was hidden
+     * by occlusion culling. Called right after the main entity pass, so they get the same
+     * lighting and the same depth offset (through {@link #onRenderLiving}) as the ones vanilla
+     * drew. This replaces turning occlusion culling off for the whole world while Chams is on.
+     */
+    public void renderHidden(float partialTicks) {
+        if (!this.isEnabled() || mc.theWorld == null || RenderTracker.maskPass) return;
+        ICamera camera = RenderTracker.camera();
+        Entity view = mc.getRenderViewEntity();
+        if (camera == null || view == null) return;
+        double camX = view.lastTickPosX + (view.posX - view.lastTickPosX) * partialTicks;
+        double camY = view.lastTickPosY + (view.posY - view.lastTickPosY) * partialTicks;
+        double camZ = view.lastTickPosZ + (view.posZ - view.lastTickPosZ) * partialTicks;
+        RenderManager renderManager = mc.getRenderManager();
+        java.util.List<Entity> entities = mc.theWorld.loadedEntityList;
+        boolean lit = false;
+        for (int i = 0; i < entities.size(); i++) {
+            Entity entity = entities.get(i);
+            if (!(entity instanceof EntityLivingBase) || entity.isDead) continue;
+            if (entity == view && mc.gameSettings.thirdPersonView == 0) continue;
+            if (RenderTracker.wasRendered(entity)) continue;
+            if (!this.shouldRenderChams((EntityLivingBase) entity)) continue;
+            if (!renderManager.shouldRender(entity, camera, camX, camY, camZ)) continue;
+            if (!lit) {
+                lit = true;
+                RenderHelper.enableStandardItemLighting();
+                mc.entityRenderer.enableLightmap();
+            }
+            renderManager.renderEntitySimple(entity, partialTicks);
+        }
+        // Vanilla turns standard lighting and the lightmap off right after the entity pass.
     }
 
     @EventTarget

@@ -238,7 +238,7 @@ public final class MenuBackdrop {
             GL11.glDepthMask(false);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glDisable(GL11.GL_TEXTURE_2D);
-            GL20.glUseProgram(program.id);
+            myau.ui.glass.GlCache.useProgram(program.id);
             GL20.glUniform2f(program.loc("res"), Math.max(1, mc.displayWidth), Math.max(1, mc.displayHeight));
             GL20.glUniform1f(program.loc("time"), (float) (time() % 3600.0));
             GL20.glUniform3f(program.loc("c1"), pal[0][0], pal[0][1], pal[0][2]);
@@ -252,7 +252,7 @@ public final class MenuBackdrop {
             GL11.glVertex2f(-1, 1);
             GL11.glEnd();
         } finally {
-            GL20.glUseProgram(previousProgram);
+            myau.ui.glass.GlCache.useProgram(previousProgram);
             GL11.glPopAttrib();
         }
         return true;

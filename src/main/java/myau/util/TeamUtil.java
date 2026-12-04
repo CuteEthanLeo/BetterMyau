@@ -12,14 +12,14 @@ import net.minecraft.scoreboard.ScorePlayerTeam;
 
 import java.awt.*;
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class TeamUtil {
     private static final Minecraft mc = Minecraft.getMinecraft();
 
+    /** Whether the entity is still in the client world (an id lookup, not a list scan). */
     public static boolean isEntityLoaded(Entity entity) {
-        if (entity == null) return false;
-        return TeamUtil.mc.theWorld.loadedEntityList.contains(entity);
+        if (entity == null || entity.isDead || TeamUtil.mc.theWorld == null) return false;
+        return TeamUtil.mc.theWorld.getEntityByID(entity.getEntityId()) == entity;
     }
 
     /** Loaded entities, farthest from the camera first. Sorts on every call. */
@@ -28,20 +28,43 @@ public class TeamUtil {
         int n = source.size();
         Entity[] entities = new Entity[n];
         double[] distances = new double[n];
-        Integer[] order = new Integer[n];
+        int[] ids = new int[n];
+        int[] order = new int[n];
         for (int i = 0; i < n; i++) {
             Entity entity = source.get(i);
             entities[i] = entity;
             distances[i] = mc.getRenderManager().getDistanceToCamera(entity.posX, entity.posY, entity.posZ);
+            ids[i] = entity.getEntityId();
             order[i] = i;
         }
-        java.util.Arrays.sort(order, (a, b) -> {
-            int byDistance = Double.compare(distances[b], distances[a]);
-            return byDistance != 0 ? byDistance : Integer.compare(entities[a].getEntityId(), entities[b].getEntityId());
-        });
+        sortFarthestFirst(order, distances, ids);
         List<Entity> sorted = new java.util.ArrayList<>(n);
         for (int i = 0; i < n; i++) sorted.add(entities[order[i]]);
         return sorted;
+    }
+
+    /** Farther first, then lower entity id first; a stable merge sort on primitive keys. */
+    private static void sortFarthestFirst(int[] order, double[] distances, int[] ids) {
+        int n = order.length;
+        if (n < 2) return;
+        int[] buffer = new int[n];
+        int[] src = order, dst = buffer;
+        for (int width = 1; width < n; width <<= 1) {
+            for (int lo = 0; lo < n; lo += width << 1) {
+                int mid = Math.min(lo + width, n), hi = Math.min(lo + (width << 1), n);
+                int a = lo, b = mid, k = lo;
+                while (a < mid && b < hi) {
+                    int x = src[a], y = src[b];
+                    int c = Double.compare(distances[y], distances[x]);
+                    if (c == 0) c = Integer.compare(ids[x], ids[y]);
+                    dst[k++] = c <= 0 ? src[a++] : src[b++];
+                }
+                while (a < mid) dst[k++] = src[a++];
+                while (b < hi) dst[k++] = src[b++];
+            }
+            int[] t = src; src = dst; dst = t;
+        }
+        if (src != order) System.arraycopy(src, 0, order, 0, n);
     }
 
     private static long renderFrame, sortedFrame = -1;
@@ -63,11 +86,11 @@ public class TeamUtil {
     // walks the whole tab list. None of it changes more than once a game tick.
     private static final class Flags {
         int tick = Integer.MIN_VALUE, known;
-        boolean bot, friend, target;
+        boolean bot, friend, target, sameTeam;
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<EntityPlayer, Flags> flags = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final int BOT = 1, FRIEND = 2, TARGET = 4;
+    private static final int BOT = 1, FRIEND = 2, TARGET = 4, SAME_TEAM = 8;
     private static volatile Object flagsWorld;
 
     /** @return this tick's cache entry for the player, or null when nothing can be cached */
@@ -93,17 +116,34 @@ public class TeamUtil {
         return entry;
     }
 
+    private static long sortedWorldTime = Long.MIN_VALUE;
+    private static int sortedSize = -1;
+    private static Entity sortedFirst, sortedLast;
+
     /**
-     * {@link #getLoadedEntitiesSorted()} shared by every render handler of the current frame
-     * (NameTags, ESP, Tracers, Radar, ItemESP, Indicators each used to sort the whole entity
-     * list themselves). Read-only. Only for render code: ticks run before the frame starts.
+     * {@link #getLoadedEntitiesSorted()} shared by every render handler (NameTags, ESP, Tracers,
+     * Radar, ItemESP, Indicators each used to sort the whole entity list themselves). Read-only,
+     * only for render code. Sorted at most once per game tick: entities move once per tick, and
+     * the list is re-sorted at once whenever an entity is added or removed in between (packets
+     * are handled every frame), so membership is always current.
      */
     public static List<Entity> getRenderEntitiesSorted() {
-        if (sortedFrame != renderFrame || sortedWorld != mc.theWorld) {
+        if (mc.theWorld == null) return java.util.Collections.emptyList();
+        List<Entity> source = mc.theWorld.loadedEntityList;
+        int size = source.size();
+        Entity first = size > 0 ? source.get(0) : null, last = size > 0 ? source.get(size - 1) : null;
+        long worldTime = mc.theWorld.getTotalWorldTime();
+        if (sortedFrame != renderFrame
+                && (sortedWorld != mc.theWorld || sortedWorldTime != worldTime || sortedSize != size
+                || sortedFirst != first || sortedLast != last)) {
             sortedForRender = java.util.Collections.unmodifiableList(getLoadedEntitiesSorted());
-            sortedFrame = renderFrame;
             sortedWorld = mc.theWorld;
+            sortedWorldTime = worldTime;
+            sortedSize = size;
+            sortedFirst = first;
+            sortedLast = last;
         }
+        sortedFrame = renderFrame;
         return sortedForRender;
     }
 
@@ -169,10 +209,21 @@ public class TeamUtil {
         return playerTeam.getColorPrefix().equals("§c");
     }
 
+    /** Cached per player per tick, like {@link #isBot}: the Teams rules build display names. */
     public static boolean isSameTeam(EntityPlayer player) {
         if (player == TeamUtil.mc.thePlayer) {
             return true;
         }
+        Flags entry = flags(player);
+        if (entry == null) return computeSameTeam(player);
+        if ((entry.known & SAME_TEAM) == 0) {
+            entry.sameTeam = computeSameTeam(player);
+            entry.known |= SAME_TEAM;
+        }
+        return entry.sameTeam;
+    }
+
+    private static boolean computeSameTeam(EntityPlayer player) {
         // Teams module (off by default): extra team rules (armour colour, name colour ...)
         if (Myau.moduleManager != null) {
             myau.module.modules.Teams teams = (myau.module.modules.Teams) Myau.moduleManager.modules.get(myau.module.modules.Teams.class);

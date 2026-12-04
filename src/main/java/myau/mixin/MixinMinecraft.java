@@ -181,6 +181,12 @@ public abstract class MixinMinecraft {
         EventManager.call(new LoadWorldEvent());
     }
 
+    // ── Resource packs, language or textures reloaded: every cached HUD layer is redrawn.
+    @Inject(method = {"refreshResources"}, at = {@At("RETURN")}, require = 0)
+    private void bettermyau$hudCacheReload(CallbackInfo callbackInfo) {
+        myau.util.perf.HudCache.invalidateAll();
+    }
+
     // ── Screen transitions: remember which screen was replaced. Vanilla closes and opens
     //    screens exactly as before; only state is recorded here (this can run off-thread).
     @org.spongepowered.asm.mixin.Unique

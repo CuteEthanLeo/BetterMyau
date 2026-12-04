@@ -4,6 +4,8 @@ import myau.Myau;
 import myau.module.modules.Hotbar;
 import myau.module.modules.NickHider;
 import myau.ui.GlassTheme;
+import myau.util.perf.HudCache;
+import myau.util.perf.HudElements;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
@@ -95,16 +97,79 @@ public final class Dock {
 
     // ---------------------------------------------------------------- items
 
+    /** How far each slot is lifted this frame (the springs advance once per frame, cached or not). */
+    private static final float[] raisedNow = new float[9];
+
     private static void items(Hotbar module, EntityPlayer player, float x, float y, int slot, float partialTicks, float dt) {
+        boolean magnify = module.magnify.getValue();
+        boolean settled = true;
+        int present = 0;
+        for (int i = 0; i < 9; i++) {
+            float target = magnify && i == slot ? 1 : 0;
+            raisedNow[i] = lift[i].update(target, dt);
+            if (Math.abs(raisedNow[i] - target) > 1f / 256f) settled = false;
+            if (player.inventory.mainInventory[i] != null) present |= 1 << i;
+        }
+
         int state = GlState.capture();
+        // HUD cache (PerformanceOptimizer "hud-cache"): once the lift springs have come to rest the
+        // icons only change with the stacks, so they are drawn into a cached layer and copied back
+        // in place. Glinting or bouncing items move every frame and are drawn live on top.
+        int mode = HudCache.LIVE, live = 0;
+        if (settled && HudCache.active() && !Draw.clipping()) {
+            for (int i = 0; i < 9; i++) raisedNow[i] = magnify && i == slot ? 1 : 0; // at rest: exact targets
+            float s = module.scale.getValue() / 100f;
+            int sw = (int) Math.ceil(mc.displayWidth / Draw.scale()), sh = (int) Math.ceil(mc.displayHeight / Draw.scale());
+            long key = HudCache.mix(HudCache.KEY_SEED, player);
+            key = HudCache.mix(key, slot);
+            key = HudCache.mix(key, magnify ? 1 : 0);
+            key = HudCache.mix(key, (int) module.scale.getValue());
+            key = HudCache.mix(key, (int) module.offsetY.getValue());
+            key = HudCache.mix(key, sw);
+            key = HudCache.mix(key, sh);
+            key = HudCache.mix(key, Float.floatToIntBits(x));
+            key = HudCache.mix(key, Float.floatToIntBits(y));
+            for (int i = 0; i < 9; i++) {
+                ItemStack stack = player.inventory.mainInventory[i];
+                key = HudElements.stack(key, stack);
+                if (HudElements.live(stack)) live |= 1 << i;
+            }
+            key = HudCache.mix(key, live);
+            // The dock is drawn scaled by s around (sw / 2, sh); a lifted icon rises at most ~3 units.
+            float cx = sw / 2f;
+            int x0 = (int) Math.floor(cx + (x - cx) * s) - 1;
+            int x1 = (int) Math.ceil(cx + (x + WIDTH - cx) * s) + 1;
+            int y0 = (int) Math.floor(sh + (y - 4 - sh) * s) - 1;
+            int y1 = (int) Math.ceil(sh + (y + HEIGHT + 1 - sh) * s) + 1;
+            Draw.flush(); // fixed-function drawing from here on
+            mode = HudCache.begin(HudCache.Element.DOCK_ITEMS, key, x0, y0, x1 - x0, y1 - y0);
+        }
+        if (mode == HudCache.RECORD) {
+            drawItems(player, x, y, partialTicks, present & ~live);
+            HudCache.end(HudCache.Element.DOCK_ITEMS);
+        } else if (mode == HudCache.LIVE) {
+            live = 0;
+            drawItems(player, x, y, partialTicks, present);
+        }
+        if (live != 0) {
+            drawItems(player, x, y, partialTicks, present & live);
+            HudCache.countLive(Integer.bitCount(present & live));
+        }
+        GlState.restore(state);
+        GlState.hudState();
+    }
+
+    /** The icons of the slots in {@code mask}, lifted by {@link #raisedNow}. */
+    private static void drawItems(EntityPlayer player, float x, float y, float partialTicks, int mask) {
+        if (mask == 0) return;
         RenderItem renderer = mc.getRenderItem();
         GlStateManager.enableRescaleNormal();
         GlStateManager.enableDepth();
         GlStateManager.depthMask(true);
         RenderHelper.enableGUIStandardItemLighting();
-        boolean magnify = module.magnify.getValue();
         for (int i = 0; i < 9; i++) {
-            float raised = lift[i].update(magnify && i == slot ? 1 : 0, dt);
+            if ((mask & (1 << i)) == 0) continue;
+            float raised = raisedNow[i];
             ItemStack stack = player.inventory.mainInventory[i];
             if (stack == null) continue;
             int ix = (int) (x + PAD + i * SLOT + 2), iy = (int) (y + PAD + 2);
@@ -129,8 +194,6 @@ public final class Dock {
         }
         RenderHelper.disableStandardItemLighting();
         GlStateManager.disableRescaleNormal();
-        GlState.restore(state);
-        GlState.hudDefaults();
     }
 
     /** The held item's name in a small capsule, shown for two seconds after the item changes. */

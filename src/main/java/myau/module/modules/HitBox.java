@@ -198,15 +198,20 @@ public class HitBox extends Module {
         }
     }
 
+    private final List<EntityLivingBase> shown = new java.util.ArrayList<>();
+
     @EventTarget
     public void onRender(Render3DEvent event) {
         if (this.isEnabled() && this.showHitbox.getValue() != 0) {
-            List<EntityLivingBase> entities = mc.theWorld.loadedEntityList
-                    .stream()
-                    .filter(entity -> entity instanceof EntityLivingBase)
-                    .map(entity -> (EntityLivingBase) entity)
-                    .filter(this::shouldShowEntity)
-                    .collect(Collectors.toList());
+            List<EntityLivingBase> entities = this.shown;
+            entities.clear();
+            List<Entity> loaded = mc.theWorld.loadedEntityList;
+            for (int i = 0; i < loaded.size(); i++) {
+                Entity entity = loaded.get(i);
+                if (entity instanceof EntityLivingBase && this.shouldShowEntity((EntityLivingBase) entity)) {
+                    entities.add((EntityLivingBase) entity);
+                }
+            }
             if (!entities.isEmpty()) {
                 RenderUtil.enableRenderState();
                 Color renderColor = new Color(this.color.getValue());

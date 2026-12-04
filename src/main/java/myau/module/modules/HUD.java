@@ -38,11 +38,36 @@ import java.util.stream.Collectors;
 public class HUD extends Module {
     private static final Minecraft mc = Minecraft.getMinecraft();
     private List<Module> activeModules = new ArrayList<>();
-    // Per-frame row data for the module list, reused between frames.
-    private String[] rowNames = new String[0];
-    private String[][] rowSuffixes = new String[0][];
-    private float[] rowWidths = new float[0];
-    private final java.util.IdentityHashMap<Module, Integer> rowSlot = new java.util.IdentityHashMap<>();
+    /**
+     * One module list row, kept between frames: its shown name and suffix (translated, cased
+     * and passed through NickHider once), their widths and its slide animation. Names are
+     * rebuilt when the language, letter case, font or suffix setting changes (and once a
+     * second as a safety net); suffixes are polled every 50 ms; the order is re-sorted only
+     * when a row comes, goes or changes width.
+     */
+    private static final class ListRow {
+        final Module module;
+        final myau.ui.glass.Anim.Smooth show;
+        String rawName;
+        String name = "";
+        float nameWidth;
+        String[] rawSuffix = new String[0];
+        String[] suffix = new String[0];
+        float[] suffixWidths = new float[0];
+        float width;
+
+        ListRow(Module module, myau.ui.glass.Anim.Smooth show) {
+            this.module = module;
+            this.show = show;
+        }
+    }
+
+    private final java.util.IdentityHashMap<Module, ListRow> listRows = new java.util.IdentityHashMap<>();
+    private final List<ListRow> listOrder = new ArrayList<>();
+    private Object listFont;
+    private int listLang = -1;
+    private boolean listLower, listSuffixesOn, listOrderDirty = true;
+    private long listNamesAt, listSuffixAt;
     // How far each row of the module list has slid in (0..1); rows linger here while sliding out.
     private final java.util.LinkedHashMap<Module, myau.ui.glass.Anim.Smooth> listShow = new java.util.LinkedHashMap<>();
 
@@ -275,6 +300,102 @@ public class HUD extends Module {
         return (int) Math.ceil(listWidth(string, arr));
     }
 
+    /**
+     * Brings the cached list rows up to date: rows appear and slide out exactly as before (the
+     * same Smooth per module, in the same insertion order), but names, suffixes and widths are
+     * only recomputed when something they depend on changed.
+     */
+    private void refreshListRows(myau.ui.glass.SmoothFont font, long now) {
+        int lang = myau.ui.Lang.index();
+        boolean lower = this.lowerCase.getValue(), suffixesOn = this.suffixes.getValue();
+        boolean names = font != this.listFont || lang != this.listLang || lower != this.listLower
+                || suffixesOn != this.listSuffixesOn || now - this.listNamesAt >= 1000L || now < this.listNamesAt;
+        if (names) {
+            this.listFont = font;
+            this.listLang = lang;
+            this.listLower = lower;
+            this.listSuffixesOn = suffixesOn;
+            this.listNamesAt = now;
+        }
+        boolean suffixes = names || now - this.listSuffixAt >= 50L || now < this.listSuffixAt;
+        if (suffixes) this.listSuffixAt = now;
+
+        for (Module module : this.activeModules) {
+            if (!this.listShow.containsKey(module)) {
+                this.listShow.put(module, new myau.ui.glass.Anim.Smooth(0.0F, 14.0F));
+                this.listOrderDirty = true;
+            }
+        }
+        float listDt = myau.ui.glass.Anim.dt();
+        for (java.util.Iterator<java.util.Map.Entry<Module, myau.ui.glass.Anim.Smooth>> it = this.listShow.entrySet().iterator(); it.hasNext(); ) {
+            java.util.Map.Entry<Module, myau.ui.glass.Anim.Smooth> entry = it.next();
+            Module module = entry.getKey();
+            boolean active = module.isEnabled() && !module.isHidden();
+            entry.getValue().update(active, listDt);
+            if (!active && entry.getValue().value < 0.01F) {
+                it.remove();
+                this.listRows.remove(module);
+                this.listOrderDirty = true;
+                continue;
+            }
+            ListRow row = this.listRows.get(module);
+            boolean fresh = row == null || row.show != entry.getValue();
+            if (fresh) {
+                row = new ListRow(module, entry.getValue());
+                this.listRows.put(module, row);
+                this.listOrderDirty = true;
+            }
+            boolean changed = false;
+            if (fresh || names) {
+                String raw = this.getModuleName(module);
+                String shown = myau.ui.glass.SmoothFont.filter(raw);
+                if (fresh || !shown.equals(row.name) || !raw.equals(row.rawName)) {
+                    row.rawName = raw;
+                    row.name = shown;
+                    row.nameWidth = font.widthPrefiltered(shown);
+                    changed = true;
+                } else if (names) {
+                    // Same text, maybe another font size.
+                    float w = font.widthPrefiltered(shown);
+                    if (w != row.nameWidth) { row.nameWidth = w; changed = true; }
+                }
+            }
+            if (fresh || suffixes) {
+                String[] raw = this.getModuleSuffix(module);
+                if (fresh || names || !java.util.Arrays.equals(raw, row.rawSuffix)) {
+                    String[] shown = new String[raw.length];
+                    float[] widths = new float[raw.length];
+                    for (int k = 0; k < raw.length; k++) {
+                        shown[k] = myau.ui.glass.SmoothFont.filter(raw[k]);
+                        widths[k] = font.widthPrefiltered(shown[k]);
+                    }
+                    row.rawSuffix = raw;
+                    row.suffix = shown;
+                    row.suffixWidths = widths;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                float width = row.nameWidth;
+                if (suffixesOn) {
+                    for (float w : row.suffixWidths) width += 3 + w;
+                }
+                if (width != row.width || fresh) this.listOrderDirty = true;
+                row.width = width;
+            }
+        }
+        if (this.listOrderDirty) {
+            this.listOrderDirty = false;
+            this.listOrder.clear();
+            // listShow order first, then a stable sort by width: the same order as before.
+            for (Module module : this.listShow.keySet()) {
+                ListRow row = this.listRows.get(module);
+                if (row != null) this.listOrder.add(row);
+            }
+            this.listOrder.sort((a, b) -> Float.compare(b.width, a.width));
+        }
+    }
+
     private float listWidth(String string, String[] arr) {
         myau.ui.glass.SmoothFont font = myau.ui.glass.SmoothFont.regular(9);
         float width = font.width(string);
@@ -296,47 +417,62 @@ public class HUD extends Module {
     }
 
     public Color getColor(long time, long offset) {
-        Color color = Color.white;
+        return new Color(this.getColorRGB(time, offset));
+    }
+
+    private final float[] hsbScratch = new float[3];
+
+    /** {@link #getColor(long, long)} as an opaque ARGB int, without allocating. */
+    public int getColorRGB(long time, long offset) {
+        int rgb = 0xffffff;
         switch (this.colorMode.getValue()) {
             case 0:
-                color = ColorUtil.fromHSB(this.getColorCycle(time, offset), 1.0F, 1.0F);
+                rgb = Color.HSBtoRGB(this.getColorCycle(time, offset), 1.0F, 1.0F);
                 break;
             case 1:
-                color = ColorUtil.fromHSB(this.getColorCycle(time / 3L, 0L), 1.0F, 1.0F);
+                rgb = Color.HSBtoRGB(this.getColorCycle(time / 3L, 0L), 1.0F, 1.0F);
                 break;
             case 2:
                 float cycle = this.getColorCycle(time, offset);
                 if (cycle % 1.0F < 0.5F) {
                     cycle = 1.0F - cycle % 1.0F;
                 }
-                color = ColorUtil.fromHSB(cycle, 1.0F, 1.0F);
+                rgb = Color.HSBtoRGB(cycle, 1.0F, 1.0F);
                 break;
             case 3:
-                color = new Color(this.custom1.getValue());
+                rgb = this.custom1.getValue();
                 break;
             case 4:
                 double cycle1 = this.getColorCycle(time, offset);
-                color = ColorUtil.interpolate(
-                        (float) (2.0 * Math.abs(cycle1 - Math.floor(cycle1 + 0.5))),
-                        new Color(this.custom1.getValue()),
-                        new Color(this.custom2.getValue())
-                );
+                rgb = interpolateRGB((float) (2.0 * Math.abs(cycle1 - Math.floor(cycle1 + 0.5))),
+                        this.custom1.getValue(), this.custom2.getValue());
                 break;
             case 5:
                 double cycle2 = this.getColorCycle(time, offset);
                 float floor = (float) (2.0 * Math.abs(cycle2 - Math.floor(cycle2 + 0.5)));
                 if (floor <= 0.5F) {
-                    color = ColorUtil.interpolate(floor * 2.0F, new Color(this.custom1.getValue()), new Color(this.custom2.getValue()));
+                    rgb = interpolateRGB(floor * 2.0F, this.custom1.getValue(), this.custom2.getValue());
                 } else {
-                    color = ColorUtil.interpolate((floor - 0.5F) * 2.0F, new Color(this.custom2.getValue()), new Color(this.custom3.getValue()));
+                    rgb = interpolateRGB((floor - 0.5F) * 2.0F, this.custom2.getValue(), this.custom3.getValue());
                 }
         }
-        float[] hsb = Color.RGBtoHSB(color.getRed(), color.getGreen(), color.getBlue(), null);
-        return Color.getHSBColor(
+        float[] hsb = Color.RGBtoHSB(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, this.hsbScratch);
+        return Color.HSBtoRGB(
                 hsb[0],
                 hsb[1] * (this.colorSaturation.getValue().floatValue() / 100.0F),
                 hsb[2] * (this.colorBrightness.getValue().floatValue() / 100.0F)
         );
+    }
+
+    /** Same arithmetic as ColorUtil.interpolate, on RGB ints. */
+    private static int interpolateRGB(float progress, int start, int end) {
+        progress = Math.min(Math.max(progress, 0.0f), 1.0f);
+        int sr = start >> 16 & 255, sg = start >> 8 & 255, sb = start & 255;
+        int er = end >> 16 & 255, eg = end >> 8 & 255, eb = end & 255;
+        int r = (int) ((float) sr + progress * (float) (er - sr));
+        int g = (int) ((float) sg + progress * (float) (eg - sg));
+        int b = (int) ((float) sb + progress * (float) (eb - sb));
+        return r << 16 | g << 8 | b;
     }
 
     @EventTarget
@@ -364,7 +500,7 @@ public class HUD extends Module {
         if (this.chatOutline.getValue() && mc.currentScreen instanceof GuiChat) {
             String text = ((IAccessorGuiChat) mc.currentScreen).getInputField().getText().trim();
             if (Myau.commandManager != null && Myau.commandManager.isTypingCommand(text)) {
-                int outline = 0xff000000 | this.getColor(System.currentTimeMillis()).getRGB();
+                int outline = 0xff000000 | this.getColorRGB(System.currentTimeMillis(), 0L);
                 float ox = 2.0F, oy = mc.currentScreen.height - 14.0F, ow = mc.currentScreen.width - 4.0F, oh = 12.0F;
                 myau.ui.glass.Draw.useGuiScale();
                 myau.ui.glass.Draw.glow(ox, oy, ow, oh, 3.0F, 5.0F, myau.ui.glass.Draw.alpha(outline, 0.3F));
@@ -398,7 +534,7 @@ public class HUD extends Module {
             float titleH = titleFont.height();
             float titleY = bottom ? cursor - titleH : cursor;
             float titleX = right ? anchorX - titleFont.width(titleText) : anchorX;
-            int titleColor = 0xff000000 | this.getColor(l, -1).getRGB();
+            int titleColor = 0xff000000 | this.getColorRGB(l, -1);
             if (this.shadow.getValue()) titleFont.drawShadowed(titleText, titleX, titleY, titleColor);
             else titleFont.draw(titleText, titleX, titleY, titleColor);
             cursor += (bottom ? -1 : 1) * (titleH + 3);
@@ -407,44 +543,22 @@ public class HUD extends Module {
             float rowH = 12.0F, pad = 4.0F;
             int tint = myau.ui.glass.Draw.alpha(0x0a0c10, this.background.getValue().floatValue() / 100.0F);
             // Rows slide in when a module turns on and out when it turns off; the rest close the gap.
-            float listDt = myau.ui.glass.Anim.dt();
-            for (Module module : this.activeModules) {
-                if (!this.listShow.containsKey(module)) this.listShow.put(module, new myau.ui.glass.Anim.Smooth(0.0F, 14.0F));
-            }
-            List<Module> shownModules = new ArrayList<>(this.listShow.size());
-            for (java.util.Iterator<java.util.Map.Entry<Module, myau.ui.glass.Anim.Smooth>> it = this.listShow.entrySet().iterator(); it.hasNext(); ) {
-                java.util.Map.Entry<Module, myau.ui.glass.Anim.Smooth> entry = it.next();
-                boolean active = entry.getKey().isEnabled() && !entry.getKey().isHidden();
-                entry.getValue().update(active, listDt);
-                if (!active && entry.getValue().value < 0.01F) it.remove();
-                else shownModules.add(entry.getKey());
-            }
-            // Name, suffix and width once per row per frame; sorting and the corner rounding reuse them.
-            int count = shownModules.size();
-            if (this.rowNames.length < count) {
-                this.rowNames = new String[count * 2];
-                this.rowSuffixes = new String[count * 2][];
-                this.rowWidths = new float[count * 2];
-            }
-            java.util.IdentityHashMap<Module, Integer> slot = this.rowSlot;
-            slot.clear();
+            this.refreshListRows(font, l);
+            List<ListRow> order = this.listOrder;
+            int count = order.size();
+            boolean listSuffixes = this.suffixes.getValue();
+            boolean listShadow = this.shadow.getValue();
+            // Only glass and SmoothFont until the list ends: one batch keeps the shape program
+            // bound and the 2D state set between rows instead of rebuilding it for every draw.
+            myau.ui.glass.Draw.beginBatch();
+            try {
             for (int i = 0; i < count; i++) {
-                Module module = shownModules.get(i);
-                this.rowNames[i] = this.getModuleName(module);
-                this.rowSuffixes[i] = this.getModuleSuffix(module);
-                this.rowWidths[i] = this.listWidth(this.rowNames[i], this.rowSuffixes[i]);
-                slot.put(module, i);
-            }
-            final float[] widths = this.rowWidths;
-            shownModules.sort((a, b) -> Float.compare(widths[slot.get(b)], widths[slot.get(a)]));
-            for (int i = 0; i < count; i++) {
-                Module module = shownModules.get(i);
-                int k = slot.get(module);
-                float show = this.listShow.get(module).value;
-                String moduleName = this.rowNames[k];
-                String[] moduleSuffix = this.rowSuffixes[k];
-                float totalWidth = this.rowWidths[k];
-                int color = 0xff000000 | this.getColor(l, offset).getRGB();
+                ListRow row = order.get(i);
+                float show = row.show.value;
+                String moduleName = row.name;
+                String[] moduleSuffix = row.suffix;
+                float totalWidth = row.width;
+                int color = 0xff000000 | this.getColorRGB(l, offset);
 
                 float rowW = totalWidth + pad * 2;
                 float fullRowH = rowH;
@@ -454,7 +568,7 @@ public class HUD extends Module {
                 float rowY = bottom ? cursor - rowH2 : cursor;
                 myau.ui.glass.Draw.pushAlpha(show);
                 // Rows shrink away from the anchor: round the corners that stick out.
-                float nextW = i + 1 < count ? this.rowWidths[slot.get(shownModules.get(i + 1))] + pad * 2 : 0;
+                float nextW = i + 1 < count ? order.get(i + 1).width + pad * 2 : 0;
                 float step = Math.min(5.0F, Math.max(0.0F, rowW - nextW));
                 float first = i == 0 ? 5.0F : 0.0F;
                 float tl = 0, tr = 0, br = 0, bl = 0;
@@ -470,18 +584,21 @@ public class HUD extends Module {
                 }
 
                 float textX = rowX + pad, textY = font.centerY(rowY, rowH2) - 0.5F;
-                if (this.shadow.getValue()) font.drawShadowed(moduleName, textX, textY, color);
-                else font.draw(moduleName, textX, textY, color);
-                if (this.suffixes.getValue() && moduleSuffix.length > 0) {
-                    float width = font.width(moduleName) + 3.0F;
-                    for (String string : moduleSuffix) {
-                        font.draw(string, textX + width, textY, 0xffaab0bc);
-                        width += font.width(string) + 3.0F;
+                if (listShadow) font.drawShadowedPrefiltered(moduleName, textX, textY, color);
+                else font.drawPrefiltered(moduleName, textX, textY, color);
+                if (listSuffixes && moduleSuffix.length > 0) {
+                    float width = row.nameWidth + 3.0F;
+                    for (int k = 0; k < moduleSuffix.length; k++) {
+                        font.drawPrefiltered(moduleSuffix[k], textX + width, textY, 0xffaab0bc);
+                        width += row.suffixWidths[k] + 3.0F;
                     }
                 }
                 myau.ui.glass.Draw.popAlpha();
                 cursor += (bottom ? -1 : 1) * rowH2;
                 offset++;
+            }
+            } finally {
+                myau.ui.glass.Draw.endBatch();
             }
 
             if (this.blinkTimer.getValue()) {
@@ -501,7 +618,7 @@ public class HUD extends Module {
 
             if (blinkPackets > 0L) {
                 myau.ui.glass.Island.live("blink", myau.ui.glass.Island.P_TIMER, "Blink §f" + blinkPackets,
-                        0xff000000 | this.getColor(l, offset).getRGB(), -1);
+                        0xff000000 | this.getColorRGB(l, offset), -1);
             }
 
             // 🖼 右上角高清圆形图标渲染
@@ -538,7 +655,14 @@ public class HUD extends Module {
         int where = this.indicators.getValue(); // 0 island, 1 crosshair, 2 both
         myau.ui.glass.Island.scale(this.islandScale.getValue() / 100.0F);
         myau.ui.glass.Island.tabList(this.islandTabList.getValue());
-        myau.ui.glass.Island.render(sw, sh, this.dynamicIsland.getValue(), where != 1, where != 0);
+        // The island and its satellites (Keystrokes, music, lyrics, tab list) are glass and
+        // SmoothFont only; item icons flush the batch first (Island.beginItems).
+        myau.ui.glass.Draw.beginBatch();
+        try {
+            myau.ui.glass.Island.render(sw, sh, this.dynamicIsland.getValue(), where != 1, where != 0);
+        } finally {
+            myau.ui.glass.Draw.endBatch();
+        }
     }
 
     /**

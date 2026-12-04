@@ -76,8 +76,10 @@ public class RenderUtil {
         return ChatColors.GRAY;
     }
 
+    private static final java.util.regex.Pattern COLOR_CODES = java.util.regex.Pattern.compile("(?i)§[\\da-f]");
+
     public static void drawOutlinedString(String text, float x, float y) {
-        String string2 = text.replaceAll("(?i)§[\\da-f]", "");
+        String string2 = text.indexOf('§') < 0 ? text : COLOR_CODES.matcher(text).replaceAll("");
         RenderUtil.mc.fontRendererObj.drawString(string2, x + 1.0f, y, 0, false);
         RenderUtil.mc.fontRendererObj.drawString(string2, x - 1.0f, y, 0, false);
         RenderUtil.mc.fontRendererObj.drawString(string2, x, y + 1.0f, 0, false);
@@ -404,6 +406,39 @@ public class RenderUtil {
         worldRenderer.pos(axisAlignedBB.maxX, axisAlignedBB.maxY, axisAlignedBB.maxZ).color(red, green, blue, alpha).endVertex();
         worldRenderer.pos(axisAlignedBB.maxX, axisAlignedBB.minY, axisAlignedBB.maxZ).color(red, green, blue, alpha).endVertex();
         tessellator.draw();
+    }
+
+    /**
+     * The 24 vertices {@link #drawFilledBox(AxisAlignedBB, int, int, int, int)} draws, added to a
+     * {@code GL_QUADS} / {@code POSITION_COLOR} batch the caller has begun, so several boxes go
+     * out in one draw call with the same vertices in the same order.
+     */
+    public static void addFilledBox(WorldRenderer worldRenderer, double minX, double minY, double minZ,
+                                    double maxX, double maxY, double maxZ, int red, int green, int blue, int alpha) {
+        worldRenderer.pos(minX, minY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, minY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, minY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, minY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, maxY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, maxY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, maxY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, maxY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, minY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, maxY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, maxY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, minY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, minY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, maxY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, maxY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, minY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, minY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, maxY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, maxY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(minX, minY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, minY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, maxY, minZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, maxY, maxZ).color(red, green, blue, alpha).endVertex();
+        worldRenderer.pos(maxX, minY, maxZ).color(red, green, blue, alpha).endVertex();
     }
 
     public static void drawBoundingBox(AxisAlignedBB axisAlignedBB, int red, int green, int blue, int alpha, float lineWidth) {

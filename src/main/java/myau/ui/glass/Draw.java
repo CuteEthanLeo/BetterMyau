@@ -89,7 +89,7 @@ public final class Draw {
     /** Unbind the program and put the 2D state back to what the rest of the game expects. */
     public static void flush() {
         if (boundProgram != 0) {
-            GL20.glUseProgram(0);
+            myau.ui.glass.GlCache.useProgram(0);
             boundProgram = 0;
         }
         if (stateHeld) {
@@ -112,10 +112,15 @@ public final class Draw {
         return batchDepth > 0;
     }
 
+    /** Whether a clip rectangle (and so GL's scissor test) is active right now. */
+    static boolean clipping() {
+        return clipDepth > 0;
+    }
+
     /** Before fixed-function drawing (text, lines): make sure no program is left bound. */
     static void fixedFunction() {
         if (boundProgram != 0) {
-            GL20.glUseProgram(0);
+            myau.ui.glass.GlCache.useProgram(0);
             boundProgram = 0;
         }
     }
@@ -130,7 +135,7 @@ public final class Draw {
             if (boundProgram == program.id) return;
             boundProgram = program.id;
         }
-        GL20.glUseProgram(program.id);
+        myau.ui.glass.GlCache.useProgram(program.id);
         if (PERF) statBinds++;
     }
 
@@ -654,7 +659,7 @@ public final class Draw {
             stateHeld = true;
             return;
         }
-        GL20.glUseProgram(0);
+        myau.ui.glass.GlCache.useProgram(0);
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         GlStateManager.enableAlpha();
         GlStateManager.enableTexture2D();

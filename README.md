@@ -30,6 +30,10 @@ BetterMyau 是基于 [OpenMyau](https://github.com/60124808866/OpenMyau)（`Myau
   1.8.9 客户端可以进经典版到 26.x 的服务器；默认先 ping 服务器自动判断版本，也可全局或按服务器指定（`config/Myau/via.json`）。
   装了 ViaForge 时内置 Via 自动停用。1.14.0 起进 1.9+ 服务器有副手、盾牌、鞘翅，进 26.3 服务器按新版本的规则移动、
   发包，并按原样显示新方块、新物品和新音效（`.via diag` 查看状态）
+- **性能优化**（PerformanceOptimizer 模块，只做不降低画面的优化）：
+  - 1.16.0 起：遮挡剔除，被方块完全挡住的实体和箱子、告示牌等方块实体不画，名牌照常透墙显示；`profiler` 性能面板分阶段显示 CPU/GPU 帧时间、1% low 和最耗时的模块
+  - 1.17.0 起：`hud-cache` 原版 HUD 分层缓存（Gnetum 式），快捷栏、血量、护甲、饥饿、经验条、计分板、聊天等各画进自己的小帧缓冲，内容不变就直接复用，随 tick 变化的部分按成本错帧刷新；准星、玻璃、灵动岛、附魔光效等仍每帧实时绘制
+  - `hud-ab-test`：在同一场景里自动轮流开关 HUD 缓存，直接给出两种状态的帧时间、1% low 和 HUD 耗时
 - **游戏内指南**（`.guide` 或主菜单的指南按钮），文章在 `assets/minecraft/bettermyau/guide/zh_cn.txt`
 - **音乐播放器**：支持本地 MP3 与网易云扫码登录
 - **KillAura 的 ML 转头模式**（`myau.ml.MLAim`）：用 DataCollector 模块录制自己的瞄准数据（`config/Myau/CollectData/`），

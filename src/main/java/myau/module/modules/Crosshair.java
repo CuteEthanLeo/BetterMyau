@@ -205,7 +205,7 @@ public class Crosshair extends Module {
             Draw.popAlpha();
         }
         Draw.popAlpha();
-        GlState.hudDefaults();
+        GlState.hudState();
         return true;
     }
 

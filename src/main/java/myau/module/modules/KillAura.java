@@ -449,7 +449,7 @@ public class KillAura extends Module {
     }
 
     private boolean isValidTarget(EntityLivingBase entityLivingBase) {
-        if (!mc.theWorld.loadedEntityList.contains(entityLivingBase)) {
+        if (!myau.util.TeamUtil.isEntityLoaded(entityLivingBase)) {
             return false;
         } else if (entityLivingBase != mc.thePlayer && entityLivingBase != mc.thePlayer.ridingEntity) {
             if (entityLivingBase == mc.getRenderViewEntity() || entityLivingBase == mc.getRenderViewEntity().ridingEntity) {

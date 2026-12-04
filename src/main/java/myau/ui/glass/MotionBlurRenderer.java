@@ -38,13 +38,11 @@ public final class MotionBlurRenderer {
     private MotionBlurRenderer() { }
 
     private static final Minecraft mc = Minecraft.getMinecraft();
-    private static final int GL_FRAMEBUFFER_BINDING = 0x8CA6;
     private static final int MAX_SAMPLES = 32;
     private static final int MAX_TILE = 128;
     /** A camera jump longer than this (blocks) in one frame is a teleport, not motion. */
     private static final double TELEPORT_DISTANCE = 8.0;
 
-    private static final IntBuffer VIEWPORT = BufferUtils.createIntBuffer(16);
     private static final FloatBuffer MATRIX = BufferUtils.createFloatBuffer(16);
 
     // ── Shaders ──────────────────────────────────────────────────────────────────────────
@@ -56,14 +54,23 @@ public final class MotionBlurRenderer {
             "  gl_Position = vec4(gl_Vertex.xy, 0.0, 1.0);\n" +
             "}";
 
-    /** Depth → world → previous clip space; outputs the half-motion ("blur radius") in pixels. */
+    /**
+     * Depth → world → previous clip space. Writes everything the reconstruction needs per pixel
+     * into one RGBA16F texel, so each gather sample is a single fetch: xy = half-motion ("blur
+     * radius") in pixels, z = linear depth, w = 1 where an entity was drawn (kept sharp).
+     */
     private static final String VELOCITY_FRAGMENT =
             "#version 120\n" +
             "uniform sampler2D depthTex;\n" +
+            // Depth just before / after the entities were drawn: where it got nearer, an entity is.
+            "uniform sampler2D preEntityTex;\n" +
+            "uniform sampler2D postEntityTex;\n" +
+            "uniform int useMask;\n" +
             "uniform mat4 invViewProj;\n" +
             "uniform mat4 prevViewProj;\n" +
             "uniform vec3 camDelta;\n" +
             "uniform vec2 screenSize;\n" +
+            "uniform vec2 nearFar;\n" +
             "uniform float scale;\n" +
             "uniform float maxRadius;\n" +
             "void main() {\n" +
@@ -81,7 +88,11 @@ public final class MotionBlurRenderer {
             "    float l = length(v);\n" +
             "    if (l > maxRadius) v *= maxRadius / l;\n" +
             "  }\n" +
-            "  gl_FragColor = vec4(v, 0.0, 1.0);\n" +
+            "  float z = d * 2.0 - 1.0;\n" +
+            "  float n = nearFar.x, f = nearFar.y;\n" +
+            "  float lin = 2.0 * n * f / (f + n - z * (f - n));\n" +
+            "  float entity = (useMask != 0 && texture2D(postEntityTex, uv).r < texture2D(preEntityTex, uv).r - 0.000001) ? 1.0 : 0.0;\n" +
+            "  gl_FragColor = vec4(v, lin, entity);\n" +
             "}";
 
     /** Longest velocity in each K-wide horizontal strip. */
@@ -153,29 +164,21 @@ public final class MotionBlurRenderer {
             "  gl_FragColor = vec4(best, 0.0, 1.0);\n" +
             "}";
 
+    /**
+     * The gather. Each sample reads the packed texel (motion, linear depth, entity flag) and the
+     * colour: two fetches. The number of samples follows the neighbourhood's blur length (at
+     * least one per pixel of the streak, never more than the quality setting), since samples
+     * closer together than a pixel land on the same texels and add nothing.
+     */
     private static final String RECONSTRUCT_FRAGMENT =
             "#version 120\n" +
             "uniform sampler2D colorTex;\n" +
-            "uniform sampler2D velocityTex;\n" +
+            "uniform sampler2D packedTex;\n" +
             "uniform sampler2D neighborTex;\n" +
-            "uniform sampler2D depthTex;\n" +
             "uniform vec2 screenSize;\n" +
             "uniform vec2 tileCount;\n" +
             "uniform float tile;\n" +
-            "uniform vec2 nearFar;\n" +
             "uniform int samples;\n" +
-            // Depth just before / after the entities were drawn: where it got nearer, an entity is.
-            "uniform sampler2D preEntityTex;\n" +
-            "uniform sampler2D postEntityTex;\n" +
-            "uniform int useMask;\n" +
-            "bool isEntity(vec2 uv) {\n" +
-            "  return useMask != 0 && texture2D(postEntityTex, uv).r < texture2D(preEntityTex, uv).r - 0.000001;\n" +
-            "}\n" +
-            "float linearDepth(vec2 uv) {\n" +
-            "  float z = texture2D(depthTex, uv).r * 2.0 - 1.0;\n" +
-            "  float n = nearFar.x, f = nearFar.y;\n" +
-            "  return 2.0 * n * f / (f + n - z * (f - n));\n" +
-            "}\n" +
             // 1 when a is in front of (or level with) b, fading to 0 over a depth-relative extent.
             "float inFront(float za, float zb, float soft) { return clamp(1.0 - (za - zb) / soft, 0.0, 1.0); }\n" +
             "float cone(float dist, float len) { return clamp(1.0 - dist / len, 0.0, 1.0); }\n" +
@@ -188,27 +191,33 @@ public final class MotionBlurRenderer {
             "  vec2 tileUv = (floor(px / tile) + 0.5) / tileCount;\n" +
             "  vec2 vN = texture2D(neighborTex, tileUv).xy;\n" +
             "  float lenN = length(vN);\n" +
-            "  if (lenN < 0.5 || isEntity(uv)) { gl_FragColor = vec4(center, 1.0); return; }\n" +
-            "  vec2 vC = texture2D(velocityTex, uv).xy;\n" +
+            "  if (lenN < 0.5) { gl_FragColor = vec4(center, 1.0); return; }\n" +
+            "  vec4 pC = texture2D(packedTex, uv);\n" +
+            "  if (pC.w > 0.5) { gl_FragColor = vec4(center, 1.0); return; }\n" +
+            "  vec2 vC = pC.xy;\n" +
             "  float lenC = max(length(vC), 0.5);\n" +
             "  bool ownDir = length(vC) > 1.5;\n" +
-            "  float zC = linearDepth(uv);\n" +
+            "  float zC = pC.z;\n" +
             "  float jitter = ign(px) - 0.5;\n" +
             "  float total = 1.0 / lenC;\n" +
             "  vec3 sum = center * total;\n" +
-            "  float n = float(samples);\n" +
+            // Streak length 2*lenN pixels: one sample per pixel of it, rounded up to even, capped.
+            "  float n = min(float(samples), max(4.0, ceil(2.0 * lenN)));\n" +
+            "  n = min(float(samples), 2.0 * ceil(n * 0.5));\n" +
+            "  int count = int(n + 0.5);\n" +
             "  for (int i = 0; i < " + MAX_SAMPLES + "; i++) {\n" +
-            "    if (i >= samples) break;\n" +
+            "    if (i >= count) break;\n" +
             "    float t = mix(-1.0, 1.0, (float(i) + 0.5 + jitter) / n);\n" +
             // Odd samples follow the pixel's own motion where it differs from the tile's.
             "    vec2 dir = (ownDir && mod(float(i), 2.0) > 0.5) ? vC : vN;\n" +
             "    vec2 offset = dir * t;\n" +
             "    float dist = length(offset);\n" +
             "    vec2 suv = (px + offset) / screenSize;\n" +
+            "    vec4 pS = texture2D(packedTex, suv);\n" +
             // Entities stay sharp, so the background must not pick their colour up either.
-            "    if (isEntity(suv)) continue;\n" +
-            "    float zS = linearDepth(suv);\n" +
-            "    float lenS = max(length(texture2D(velocityTex, suv).xy), 0.5);\n" +
+            "    if (pS.w > 0.5) continue;\n" +
+            "    float zS = pS.z;\n" +
+            "    float lenS = max(length(pS.xy), 0.5);\n" +
             "    float soft = 0.05 + 0.02 * min(zC, zS);\n" +
             "    float fg = inFront(zS, zC, soft);\n" +
             "    float bg = inFront(zC, zS, soft);\n" +
@@ -314,19 +323,19 @@ public final class MotionBlurRenderer {
         Target target = after ? postEntityDepth : preEntityDepth;
         if (target.texture == 0) return;
 
-        int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        int previousFramebuffer = GL11.glGetInteger(GL_FRAMEBUFFER_BINDING);
+        // Everything to restore comes from GlCache: no glGet, so no wait on the driver.
+        int previousUnit = GlCache.activeTextureUnit();
+        int previousTexture = binding(0);
+        int previousFramebuffer = GlCache.framebuffer();
         try {
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, main.framebufferObject);
+            if (previousFramebuffer != main.framebufferObject) GlCache.bindFramebuffer(main.framebufferObject);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.texture);
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, builtWidth, builtHeight);
             if (after) postCaptured = true; else preCaptured = true;
         } finally {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previousFramebuffer);
-            GL13.glActiveTexture(previousUnit);
+            if (previousFramebuffer != main.framebufferObject) GlCache.bindFramebuffer(previousFramebuffer);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + previousUnit);
         }
     }
 
@@ -349,8 +358,9 @@ public final class MotionBlurRenderer {
         if (width <= 0 || height <= 0) return;
 
         // ── This frame's camera ──
-        Matrix4f projection = readMatrix(GL11.GL_PROJECTION_MATRIX);
-        Matrix4f modelView = readMatrix(GL11.GL_MODELVIEW_MATRIX);
+        // Vanilla's own copies of this frame's camera matrices (ActiveRenderInfo): no glGet.
+        Matrix4f projection = readMatrix(GlCache.projection());
+        Matrix4f modelView = readMatrix(GlCache.modelView());
         Matrix4f viewProj = Matrix4f.mul(projection, modelView, null);
         Matrix4f invViewProj = Matrix4f.invert(viewProj, null);
         IAccessorRenderManager rm = (IAccessorRenderManager) mc.getRenderManager();
@@ -368,13 +378,17 @@ public final class MotionBlurRenderer {
                 && width == prevWidth && height == prevHeight
                 && dx * dx + dy * dy + dz * dz < TELEPORT_DISTANCE * TELEPORT_DISTANCE;
 
+        if (!translation) dx = dy = dz = 0;
+        // The blur is camera motion only: a camera that has not moved at all since the previous
+        // frame gives zero velocity everywhere, and the result would be the input. Skip it all.
+        boolean still = usable && dx == 0 && dy == 0 && dz == 0 && sameMatrix(viewProj, prevViewProj);
+
         try {
-            if (usable) {
+            if (usable && !still) {
                 // Blur radius in pixels; tiles are as wide as the longest blur.
                 int maxRadius = Math.max(4, Math.min(MAX_TILE, Math.round(height * maxPercent / 100f)));
                 float scale = (float) ((shutter / 360.0) * (1.0 / 60.0) / smoothDt);
                 float[] nearFar = nearFar(projection);
-                if (!translation) dx = dy = dz = 0;
                 render(main, width, height, maxRadius, Math.max(1, Math.min(MAX_SAMPLES, samples)), scale,
                         invViewProj, (float) dx, (float) dy, (float) dz, nearFar, mask);
             }
@@ -395,13 +409,30 @@ public final class MotionBlurRenderer {
         hasPrev = true;
     }
 
-    private static Matrix4f readMatrix(int which) {
-        MATRIX.clear();
-        GL11.glGetFloat(which, MATRIX);
-        MATRIX.rewind();
+    private static Matrix4f readMatrix(FloatBuffer source) {
         Matrix4f m = new Matrix4f();
-        m.load(MATRIX);
+        m.load(source);
         return m;
+    }
+
+    private static boolean sameMatrix(Matrix4f a, Matrix4f b) {
+        return close(a.m00, b.m00) && close(a.m01, b.m01) && close(a.m02, b.m02) && close(a.m03, b.m03)
+                && close(a.m10, b.m10) && close(a.m11, b.m11) && close(a.m12, b.m12) && close(a.m13, b.m13)
+                && close(a.m20, b.m20) && close(a.m21, b.m21) && close(a.m22, b.m22) && close(a.m23, b.m23)
+                && close(a.m30, b.m30) && close(a.m31, b.m31) && close(a.m32, b.m32) && close(a.m33, b.m33);
+    }
+
+    private static boolean close(float a, float b) {
+        return Math.abs(a - b) < 1e-7f;
+    }
+
+    /**
+     * The texture bound on {@code unit}, from GlStateManager's cache. Leaves {@code unit}
+     * active, so the fallback query (cache unreadable) also reads the right unit.
+     */
+    private static int binding(int unit) {
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+        return GlCache.boundTexture(unit);
     }
 
     /** Near and far planes of a perspective projection. */
@@ -418,96 +449,94 @@ public final class MotionBlurRenderer {
 
     private static void render(Framebuffer main, int width, int height, int tile, int samples, float scale,
                                Matrix4f invViewProj, float dx, float dy, float dz, float[] nearFar, boolean mask) {
-        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int previousFramebuffer = GL11.glGetInteger(GL_FRAMEBUFFER_BINDING);
-        int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        VIEWPORT.clear();
-        GL11.glGetInteger(GL11.GL_VIEWPORT, VIEWPORT);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
-        boolean rebuilt = false;
+        // No glPushAttrib and no glGet: what is changed here is set through GlState (cache and GL
+        // together) and put back from values GlCache already holds.
+        int previousProgram = GlCache.program();
+        int previousFramebuffer = GlCache.framebuffer();
+        int previousUnit = GlCache.activeTextureUnit();
+        IntBuffer viewport = GlCache.viewport();
+        int vx = viewport.get(0), vy = viewport.get(1), vw = viewport.get(2), vh = viewport.get(3);
+        if (vw <= 0 || vh <= 0) { vx = 0; vy = 0; vw = main.framebufferWidth; vh = main.framebufferHeight; }
+        int caps = GlState.capture();
+        int texture2 = binding(2), texture1 = binding(1), texture0 = binding(0);
         try {
+            GlState.blend(false);
+            GlState.depth(false);
+            GlState.alpha(false);
+            GlState.cull(false);
+            GlState.lighting(false);
+            ensureBuilt(main, width, height, tile);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            rebuilt = ensureBuilt(main, width, height, tile);
-
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL11.glDisable(GL11.GL_STENCIL_TEST);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDisable(GL11.GL_FOG);
-            GL11.glDisable(GL11.GL_LIGHTING);
-            GL11.glDepthMask(false);
-            GL11.glColorMask(true, true, true, true);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
 
             // 1. Copy the scene's colour and depth out of the main framebuffer.
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, main.framebufferObject);
+            GlCache.bindFramebuffer(main.framebufferObject);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, color.texture);
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
             if (!copyDepth(width, height)) return;
 
-            // 2. Velocity.
-            GL20.glUseProgram(velocity.id);
+            // 2. Velocity, linear depth and the entity flag, packed into one texel.
+            GlCache.useProgram(velocity.id);
             GL20.glUniform1i(velocity.loc("depthTex"), 0);
+            GL20.glUniform1i(velocity.loc("preEntityTex"), 1);
+            GL20.glUniform1i(velocity.loc("postEntityTex"), 2);
+            GL20.glUniform1i(velocity.loc("useMask"), mask ? 1 : 0);
             uniformMatrix(velocity.loc("invViewProj"), invViewProj);
             uniformMatrix(velocity.loc("prevViewProj"), prevViewProj);
             GL20.glUniform3f(velocity.loc("camDelta"), dx, dy, dz);
             GL20.glUniform2f(velocity.loc("screenSize"), width, height);
+            GL20.glUniform2f(velocity.loc("nearFar"), nearFar[0], nearFar[1]);
             GL20.glUniform1f(velocity.loc("scale"), scale);
             GL20.glUniform1f(velocity.loc("maxRadius"), tile);
-            pass(depth.texture, velocityRt);
+            bindUnit(2, postEntityDepth.texture);
+            bindUnit(1, preEntityDepth.texture);
+            bindUnit(0, depth.texture);
+            GlCache.bindFramebuffer(velocityRt.fbo);
+            GL11.glViewport(0, 0, velocityRt.width, velocityRt.height);
+            quad();
 
             // 3. TileMax, separably.
-            GL20.glUseProgram(tileX.id);
+            GlCache.useProgram(tileX.id);
             GL20.glUniform1i(tileX.loc("tex"), 0);
             GL20.glUniform2f(tileX.loc("srcSize"), velocityRt.width, velocityRt.height);
             GL20.glUniform1f(tileX.loc("tile"), tile);
             pass(velocityRt.texture, tileXRt);
 
-            GL20.glUseProgram(tileY.id);
+            GlCache.useProgram(tileY.id);
             GL20.glUniform1i(tileY.loc("tex"), 0);
             GL20.glUniform2f(tileY.loc("srcSize"), tileXRt.width, tileXRt.height);
             GL20.glUniform1f(tileY.loc("tile"), tile);
             pass(tileXRt.texture, tileRt);
 
             // 4. NeighborMax.
-            GL20.glUseProgram(neighbor.id);
+            GlCache.useProgram(neighbor.id);
             GL20.glUniform1i(neighbor.loc("tex"), 0);
             GL20.glUniform2f(neighbor.loc("srcSize"), tileRt.width, tileRt.height);
             pass(tileRt.texture, neighborRt);
 
             // 5. Reconstruction, straight back into the main framebuffer.
-            GL20.glUseProgram(reconstruct.id);
+            GlCache.useProgram(reconstruct.id);
             GL20.glUniform1i(reconstruct.loc("colorTex"), 0);
-            GL20.glUniform1i(reconstruct.loc("velocityTex"), 1);
+            GL20.glUniform1i(reconstruct.loc("packedTex"), 1);
             GL20.glUniform1i(reconstruct.loc("neighborTex"), 2);
-            GL20.glUniform1i(reconstruct.loc("depthTex"), 3);
             GL20.glUniform2f(reconstruct.loc("screenSize"), width, height);
             GL20.glUniform2f(reconstruct.loc("tileCount"), neighborRt.width, neighborRt.height);
             GL20.glUniform1f(reconstruct.loc("tile"), tile);
-            GL20.glUniform2f(reconstruct.loc("nearFar"), nearFar[0], nearFar[1]);
             GL20.glUniform1i(reconstruct.loc("samples"), samples);
-            GL20.glUniform1i(reconstruct.loc("preEntityTex"), 4);
-            GL20.glUniform1i(reconstruct.loc("postEntityTex"), 5);
-            GL20.glUniform1i(reconstruct.loc("useMask"), mask ? 1 : 0);
-            bindUnit(5, postEntityDepth.texture);
-            bindUnit(4, preEntityDepth.texture);
-            bindUnit(3, depth.texture);
             bindUnit(2, neighborRt.texture);
             bindUnit(1, velocityRt.texture);
             bindUnit(0, color.texture);
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, main.framebufferObject);
+            GlCache.bindFramebuffer(main.framebufferObject);
             GL11.glViewport(0, 0, width, height);
             quad();
         } finally {
-            GL20.glUseProgram(previousProgram);
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previousFramebuffer);
-            GL11.glPopAttrib();
-            GL11.glViewport(VIEWPORT.get(0), VIEWPORT.get(1), VIEWPORT.get(2), VIEWPORT.get(3));
-            GL13.glActiveTexture(previousUnit);
-            // Framebuffer creation goes through GlStateManager and leaves its cache at texture 0.
-            if (rebuilt) GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GlCache.useProgram(previousProgram);
+            GlCache.bindFramebuffer(previousFramebuffer);
+            GL11.glViewport(vx, vy, vw, vh);
+            bindUnit(2, texture2);
+            bindUnit(1, texture1);
+            bindUnit(0, texture0);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + previousUnit);
+            GlState.restore(caps);
         }
     }
 
@@ -547,7 +576,7 @@ public final class MotionBlurRenderer {
         boolean tileChanged = !built || tile != builtTile;
         if (!sizeChanged && !tileChanged) return false;
 
-        int previousFramebuffer = GL11.glGetInteger(GL_FRAMEBUFFER_BINDING);
+        int previousFramebuffer = GlCache.framebuffer();
         if (sizeChanged) {
             color.delete();
             velocityRt.delete();
@@ -558,7 +587,8 @@ public final class MotionBlurRenderer {
                 initialDepthStencil = depthStencil;
             }
             allocateDepth(width, height);
-            allocate(velocityRt, width, height, GL30.GL_RG16F, GL30.GL_RG, GL11.GL_FLOAT, GL11.GL_NEAREST, true);
+            // xy motion, z linear depth, w entity flag: one fetch per reconstruction sample.
+            allocate(velocityRt, width, height, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_NEAREST, true);
         }
         tileXRt.delete();
         tileRt.delete();
@@ -566,7 +596,7 @@ public final class MotionBlurRenderer {
         allocate(tileXRt, tilesX, height, GL30.GL_RG16F, GL30.GL_RG, GL11.GL_FLOAT, GL11.GL_NEAREST, true);
         allocate(tileRt, tilesX, tilesY, GL30.GL_RG16F, GL30.GL_RG, GL11.GL_FLOAT, GL11.GL_NEAREST, true);
         allocate(neighborRt, tilesX, tilesY, GL30.GL_RG16F, GL30.GL_RG, GL11.GL_FLOAT, GL11.GL_NEAREST, true);
-        OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previousFramebuffer);
+        GlCache.bindFramebuffer(previousFramebuffer);
 
         builtWidth = width;
         builtHeight = height;

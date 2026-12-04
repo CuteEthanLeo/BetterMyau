@@ -28,7 +28,7 @@ public class GlowShader extends Shader {
 
     @Override
     public void onUse() {
-        GL20.glUseProgram(this.programId);
+        myau.ui.glass.GlCache.useProgram(this.programId);
         int texLoc = this.getUniformLocationCached("texture");
         GL20.glUniform1i(texLoc, 0);
     }

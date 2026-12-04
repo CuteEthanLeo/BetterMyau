@@ -56,6 +56,8 @@ public abstract class MixinEntityRenderer {
             at = {@At("HEAD")}
     )
     private void updateCameraAndRender(float float1, long long2, CallbackInfo callbackInfo) {
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.FRAME_START);
+        myau.util.perf.RenderTracker.beginFrame();
         myau.ui.glass.GlassBlur.invalidate();
         myau.ui.GlassTheme.beginFrame();
         myau.ui.glass.ScreenTransition.frameStart();
@@ -83,6 +85,7 @@ public abstract class MixinEntityRenderer {
             at = {@At("RETURN")}
     )
     private void postUpdateCameraAndRender(float float1, long long2, CallbackInfo callbackInfo) {
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.FRAME_END);
         myau.ui.glass.ScreenTransition.frameEnd();
         myau.util.InputFixes.endFrame();
         if (this.slot != null) {
@@ -138,7 +141,68 @@ public abstract class MixinEntityRenderer {
             require = 0
     )
     private void bettermyau$afterOverlay(float float1, long long2, CallbackInfo callbackInfo) {
+        // A HUD layer recording that never ended must not swallow the rest of the frame.
+        myau.util.perf.HudCache.endOfOverlay();
+        // The "hud" section stops here: screens, transitions and the profiler itself are "screen".
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.SCREEN);
         myau.ui.glass.ScreenTransition.afterOverlay();
+        myau.util.perf.FrameProfiler.renderOverlay();
+    }
+
+    @Inject(
+            method = {"updateCameraAndRender"},
+            at = {@At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/gui/GuiIngame;renderGameOverlay(F)V"
+            )},
+            require = 0
+    )
+    private void bettermyau$beforeOverlay(float float1, long long2, CallbackInfo callbackInfo) {
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.HUD);
+        // Per-frame bookkeeping of the HUD layer cache (resolution, compatibility, refresh
+        // budget); inside the "hud" section so the cache's own cost is measured with it.
+        myau.util.perf.HudCache.frame();
+    }
+
+    // ── Right after the camera transform: start of the terrain section, and whether the
+    //    third-person camera has been pulled through blocks (ViewClip) this frame.
+    @Inject(
+            method = {"renderWorldPass"},
+            at = {@At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/renderer/ActiveRenderInfo;updateRenderInfo(Lnet/minecraft/entity/player/EntityPlayer;Z)V",
+                    shift = At.Shift.AFTER
+            )},
+            require = 0
+    )
+    private void bettermyau$afterCameraInfo(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.TERRAIN);
+        boolean clipped = bettermyau$cameraClipped(partialTicks);
+        if (clipped != myau.util.perf.RenderTracker.cameraInOpaque) {
+            myau.util.perf.RenderTracker.cameraInOpaque = clipped;
+            // The visible-section search only reruns when the view moves; make it rerun now.
+            if (this.mc.renderGlobal != null) this.mc.renderGlobal.setDisplayListEntitiesDirty();
+        }
+    }
+
+    /**
+     * True while ViewClip has the third-person camera behind or inside blocks: then sections
+     * the player's eye cannot see may be in the camera's view, and the occlusion search must
+     * let every section through (as vanilla does for a spectator inside a block).
+     */
+    @Unique
+    private boolean bettermyau$cameraClipped(float partialTicks) {
+        if (this.mc.gameSettings.thirdPersonView == 0 || this.mc.theWorld == null || !bettermyau$viewClipEnabled()) return false;
+        Entity view = this.mc.getRenderViewEntity();
+        if (view == null) return false;
+        double x = view.lastTickPosX + (view.posX - view.lastTickPosX) * partialTicks;
+        double y = view.lastTickPosY + (view.posY - view.lastTickPosY) * partialTicks;
+        double z = view.lastTickPosZ + (view.posZ - view.lastTickPosZ) * partialTicks;
+        Vec3 offset = net.minecraft.client.renderer.ActiveRenderInfo.getPosition();
+        Vec3 eye = new Vec3(x, y + view.getEyeHeight(), z);
+        Vec3 camera = new Vec3(x + offset.xCoord, y + offset.yCoord, z + offset.zCoord);
+        if (eye.squareDistanceTo(camera) < 1.0E-4) return false;
+        return this.mc.theWorld.rayTraceBlocks(eye, camera, false, true, false) != null;
     }
 
     @Inject(
@@ -177,6 +241,7 @@ public abstract class MixinEntityRenderer {
             require = 0
     )
     private void bettermyau$beforeEntities(int integer, float float2, long long3, CallbackInfo callbackInfo) {
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.ENTITIES);
         bettermyau$captureEntityDepth(false);
     }
 
@@ -191,7 +256,14 @@ public abstract class MixinEntityRenderer {
             require = 0
     )
     private void bettermyau$afterEntities(int integer, float float2, long long3, CallbackInfo callbackInfo) {
+        // Chams targets in occlusion-culled sections were skipped by vanilla; draw them now, inside
+        // the entity pass, so the motion blur entity mask below includes them as well.
+        if (Myau.moduleManager != null) {
+            Chams chams = (Chams) Myau.moduleManager.modules.get(Chams.class);
+            if (chams != null && chams.isEnabled()) chams.renderHidden(float2);
+        }
         bettermyau$captureEntityDepth(true);
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.WORLD_POST);
     }
 
     @Unique
@@ -220,6 +292,7 @@ public abstract class MixinEntityRenderer {
         EventManager.call(new Render3DEvent(float2));
         // Whatever the modules drew into the glow mask during the event goes on screen now.
         myau.ui.glass.WorldGlow.flush();
+        myau.util.perf.FrameProfiler.mark(myau.util.perf.FrameProfiler.Section.HAND);
     }
 
     @ModifyConstant(

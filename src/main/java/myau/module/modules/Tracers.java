@@ -21,7 +21,6 @@ import net.minecraft.util.MathHelper;
 import net.minecraft.util.Vec3;
 
 import java.awt.*;
-import java.util.stream.Collectors;
 
 public class Tracers extends Module {
     private static final Minecraft mc = Minecraft.getMinecraft();
@@ -128,7 +127,7 @@ public class Tracers extends Module {
                         );
             }
             position = new Vec3(position.xCoord, position.yCoord + (double) mc.getRenderViewEntity().getEyeHeight(), position.zCoord);
-            java.util.List<EntityPlayer> traced = TeamUtil.getRenderEntitiesSorted().stream().filter(entity -> entity instanceof EntityPlayer && this.shouldRender((EntityPlayer) entity)).map(EntityPlayer.class::cast).collect(Collectors.toList());
+            java.util.List<EntityPlayer> traced = this.collectTraced();
             // One camera setup for every line (it used to be rebuilt per player).
             RenderUtil.beginLines3D(1.5F);
             for (EntityPlayer player : traced) {
@@ -155,7 +154,7 @@ public class Tracers extends Module {
     @EventTarget
     public void onRender(Render2DEvent event) {
         if (this.isEnabled() && this.drawArrows.getValue()) {
-            for (EntityPlayer player : TeamUtil.getRenderEntitiesSorted().stream().filter(entity -> entity instanceof EntityPlayer && this.shouldRender((EntityPlayer) entity)).map(EntityPlayer.class::cast).collect(Collectors.toList())) {
+            for (EntityPlayer player : this.collectTraced()) {
                 float yawBetween = RotationUtil.getYawBetween(
                         RenderUtil.lerpDouble(mc.thePlayer.posX, mc.thePlayer.prevPosX, event.getPartialTicks()),
                         RenderUtil.lerpDouble(mc.thePlayer.posZ, mc.thePlayer.prevPosZ, event.getPartialTicks()),
@@ -197,5 +196,23 @@ public class Tracers extends Module {
                 GlStateManager.popMatrix();
             }
         }
+    }
+
+    private final java.util.List<EntityPlayer> traced = new java.util.ArrayList<>();
+    private long tracedFrame = -1;
+
+    /** The players to trace this frame, far to near; filtered once per frame for both passes. */
+    private java.util.List<EntityPlayer> collectTraced() {
+        long frame = TeamUtil.renderFrame();
+        if (frame != this.tracedFrame) {
+            this.tracedFrame = frame;
+            this.traced.clear();
+            java.util.List<net.minecraft.entity.Entity> entities = TeamUtil.getRenderEntitiesSorted();
+            for (int i = 0; i < entities.size(); i++) {
+                net.minecraft.entity.Entity entity = entities.get(i);
+                if (entity instanceof EntityPlayer && this.shouldRender((EntityPlayer) entity)) this.traced.add((EntityPlayer) entity);
+            }
+        }
+        return this.traced;
     }
 }

@@ -2,12 +2,14 @@ package myau.ui.glass;
 
 import myau.Myau;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
+
+import java.nio.IntBuffer;
 
 /**
  * Dual Kawase blur of the main framebuffer. The result is cached until {@link #invalidate()},
@@ -24,12 +26,11 @@ public final class GlassBlur {
     private GlassBlur() { }
 
     private static final Minecraft mc = Minecraft.getMinecraft();
-    private static final int GL_FRAMEBUFFER_BINDING = 0x8CA6;
-    // What a blur pass changes, and so all it saves: the enables, blend and colour mask, depth
-    // mask, unit 0's texture, the viewport (restored by the pop, not read back), and the current
-    // texture coordinate the quads leave behind. Saving everything cost far more on some drivers.
-    private static final int SAVED_STATE = GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT
-            | GL11.GL_TEXTURE_BIT | GL11.GL_VIEWPORT_BIT | GL11.GL_CURRENT_BIT;
+    // A pass changes: blend, depth test, alpha test, cull, scissor, texturing and the texture on
+    // unit 0, the active unit, the program, the framebuffer and the viewport. All of them are
+    // saved from caches ({@link GlCache}, {@link GlState}, Draw's clip stack) instead of
+    // glGet/glPushAttrib, which made the game thread wait on the driver every frame. Depth
+    // writes need no saving: the depth test is off and the blur targets have no depth buffer.
     private static final float FULL_OFFSET = 1.6f;
 
     private static Framebuffer[] full = new Framebuffer[0], part = new Framebuffer[0];
@@ -159,31 +160,16 @@ public final class GlassBlur {
         if (width <= 0 || height <= 0) throw new IllegalStateException("empty framebuffer");
         if (Draw.PERF) Draw.statBlurs++;
 
-        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int previousFramebuffer = GL11.glGetInteger(GL_FRAMEBUFFER_BINDING);
-        int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        boolean rebuilt = false;
-        GL11.glPushAttrib(SAVED_STATE);
+        Saved saved = Saved.take(true, true);
         try {
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
             if (width != builtWidth || height != builtHeight || full.length == 0) {
                 build(width, height);
-                rebuilt = true;
             }
             Framebuffer[] levels = partial ? part : full;
             int n = Math.max(1, Math.min(depth, levels.length));
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL11.glDisable(GL11.GL_STENCIL_TEST);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDepthMask(false);
-            GL11.glColorMask(true, true, true, true);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
 
             GlassShaders.Program down = GlassShaders.down();
-            GL20.glUseProgram(down.id);
+            myau.ui.glass.GlCache.useProgram(down.id);
             GL20.glUniform1i(down.loc("tex"), 0);
             GL20.glUniform1f(down.loc("offset"), offset);
             int source = main.framebufferTexture, sw = width, sh = height, first = 0;
@@ -205,7 +191,7 @@ public final class GlassBlur {
                 sh = level.framebufferTextureHeight;
             }
             GlassShaders.Program up = GlassShaders.up();
-            GL20.glUseProgram(up.id);
+            myau.ui.glass.GlCache.useProgram(up.id);
             GL20.glUniform1i(up.loc("tex"), 0);
             GL20.glUniform1f(up.loc("offset"), offset);
             for (int i = n - 2; i >= 0; i--) {
@@ -213,12 +199,82 @@ public final class GlassBlur {
                 pass(up, from.framebufferTexture, from.framebufferTextureWidth, from.framebufferTextureHeight, levels[i]);
             }
         } finally {
-            GL20.glUseProgram(previousProgram);
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previousFramebuffer);
-            GL11.glPopAttrib();
-            GL13.glActiveTexture(previousUnit);
-            // Framebuffer creation goes through GlStateManager and leaves its cache at texture 0.
-            if (rebuilt) GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            saved.restore();
+        }
+    }
+
+    /**
+     * The state a blur pass replaces, read from caches, and put back afterwards. Taking it
+     * switches to texture unit 0 and sets up the pass state (no blending, depth or alpha test,
+     * culling or scissor; texturing on).
+     */
+    private static final class Saved {
+        int program, framebuffer, unit, texture, mask;
+        boolean scissor;
+        IntBuffer viewport;
+
+        /**
+         * @param framebufferAndViewport the pass draws into its own targets (save both)
+         * @param ownArea                the pass covers its whole target, so the caller's scissor
+         *                               is switched off for it (drawFullscreen keeps it: there the
+         *                               caller's scissor is what limits the area)
+         */
+        static Saved take(boolean framebufferAndViewport, boolean ownArea) {
+            Saved s = new Saved();
+            s.program = GlCache.program();
+            s.unit = GlCache.activeTextureUnit();
+            // Through the cache and raw: unit 0 is active in both whatever they held.
+            GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
+            OpenGlHelper.setActiveTexture(OpenGlHelper.defaultTexUnit);
+            s.texture = GlCache.boundTexture(0);
+            s.mask = GlState.capture();
+            s.scissor = ownArea && Draw.clipping();
+            if (framebufferAndViewport) {
+                s.framebuffer = GlCache.framebuffer();
+                Framebuffer main = mc.getFramebuffer();
+                boolean known = s.framebuffer == 0 || (main != null && s.framebuffer == main.framebufferObject);
+                if (!known) {
+                    // Some other target of unknown size: the one case where asking GL is needed.
+                    s.viewport = org.lwjgl.BufferUtils.createIntBuffer(16);
+                    GL11.glGetInteger(GL11.GL_VIEWPORT, s.viewport);
+                }
+            } else {
+                s.framebuffer = -1;
+            }
+            if (s.scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GlStateManager.disableBlend();
+            GlStateManager.disableDepth();
+            GlStateManager.disableAlpha();
+            GlStateManager.disableCull();
+            GlStateManager.enableTexture2D();
+            return s;
+        }
+
+        void restore() {
+            GlCache.useProgram(program);
+            if (framebuffer >= 0) {
+                GlCache.bindFramebuffer(framebuffer);
+                if (viewport != null) {
+                    GL11.glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
+                } else {
+                    Framebuffer main = mc.getFramebuffer();
+                    if (main != null && framebuffer == main.framebufferObject) {
+                        GL11.glViewport(0, 0, main.framebufferWidth, main.framebufferHeight);
+                    } else {
+                        GL11.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
+                    }
+                }
+            }
+            GlState.restore(mask);
+            // The passes bound textures with raw GL; framebuffer creation also moves the cache.
+            // Through the cache first (so it holds the old texture), then raw (so GL does too).
+            GlStateManager.bindTexture(texture);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            if (unit != 0) {
+                GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit + unit);
+                OpenGlHelper.setActiveTexture(OpenGlHelper.defaultTexUnit + unit);
+            }
         }
     }
 
@@ -255,30 +311,15 @@ public final class GlassBlur {
         if (!copy.ok || main == null) return -1;
         int width = main.framebufferTextureWidth, height = main.framebufferTextureHeight;
         if (width <= 0 || height <= 0) return -1;
-        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int previousFramebuffer = GL11.glGetInteger(GL_FRAMEBUFFER_BINDING);
-        int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        boolean rebuilt = false;
-        GL11.glPushAttrib(SAVED_STATE);
+        Saved saved = Saved.take(true, true);
         try {
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
             if (snapshot == null || snapshot.framebufferTextureWidth != width || snapshot.framebufferTextureHeight != height) {
                 if (snapshot != null) snapshot.deleteFramebuffer();
                 snapshot = new Framebuffer(width, height, false);
                 snapshot.setFramebufferFilter(GL11.GL_LINEAR);
-                rebuilt = true;
             }
             Framebuffer target = snapshot;
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL11.glDisable(GL11.GL_STENCIL_TEST);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDepthMask(false);
-            GL11.glColorMask(true, true, true, true);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL20.glUseProgram(copy.id);
+            myau.ui.glass.GlCache.useProgram(copy.id);
             GL20.glUniform1i(copy.loc("tex"), 0);
             OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, target.framebufferObject);
             GL11.glViewport(0, 0, target.framebufferTextureWidth, target.framebufferTextureHeight);
@@ -288,12 +329,7 @@ public final class GlassBlur {
             Myau.LOGGER.error("[Glass] snapshot failed", e);
             return -1;
         } finally {
-            GL20.glUseProgram(previousProgram);
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previousFramebuffer);
-            GL11.glPopAttrib();
-            GL13.glActiveTexture(previousUnit);
-            // Framebuffer creation goes through GlStateManager and leaves its cache at texture 0.
-            if (rebuilt) GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            saved.restore();
         }
         return snapshot.framebufferTexture;
     }
@@ -311,23 +347,14 @@ public final class GlassBlur {
         int texture = texture(strength);
         GlassShaders.Program copy = GlassShaders.copy();
         if (texture == -1 || !copy.ok) return false;
-        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_TEXTURE_BIT);
+        Saved saved = Saved.take(false, false);
         try {
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDepthMask(false);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-            GL20.glUseProgram(copy.id);
+            myau.ui.glass.GlCache.useProgram(copy.id);
             GL20.glUniform1i(copy.loc("tex"), 0);
             quad();
         } finally {
-            GL20.glUseProgram(previousProgram);
-            GL11.glPopAttrib();
+            saved.restore();
         }
         return true;
     }

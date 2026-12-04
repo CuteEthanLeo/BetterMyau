@@ -155,10 +155,10 @@ public class TargetHUD extends Module {
         double minX = bb.minX + ox - 0.1, minY = bb.minY + oy - 0.1, minZ = bb.minZ + oz - 0.1;
         double maxX = bb.maxX + ox + 0.1, maxY = bb.maxY + oy + 0.1, maxZ = bb.maxZ + oz + 0.1;
 
-        modelView.clear(); projection.clear(); viewport.clear();
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelView);
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projection);
-        GL11.glGetInteger(GL11.GL_VIEWPORT, viewport);
+        // The world camera matrices vanilla already read this frame: no GL query (it would stall).
+        myau.ui.glass.GlCache.copyModelView(modelView);
+        myau.ui.glass.GlCache.copyProjection(projection);
+        myau.ui.glass.GlCache.copyViewport(viewport);
         float screenW = mc.displayWidth, screenH = mc.displayHeight;
         float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
         for (int corner = 0; corner < 8; corner++) {

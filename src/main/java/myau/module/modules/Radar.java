@@ -16,7 +16,6 @@ import net.minecraft.entity.player.EntityPlayer;
 import org.lwjgl.opengl.GL11;
 
 import java.awt.*;
-import java.util.stream.Collectors;
 
 public class Radar extends Module {
     private static final Minecraft mc = Minecraft.getMinecraft();
@@ -128,7 +127,11 @@ public class Radar extends Module {
         labelFont.drawCentered("E", dx2 * labelAt, dy2 * labelAt - labelH, labelColor);
         labelFont.drawCentered("S", dx1 * labelAt, dy1 * labelAt - labelH, labelColor);
         labelFont.drawCentered("W", -dx2 * labelAt, -dy2 * labelAt - labelH, labelColor);
-        for (EntityPlayer player : TeamUtil.getRenderEntitiesSorted().stream().filter(entity -> entity instanceof EntityPlayer && this.shouldRender((EntityPlayer) entity)).map(EntityPlayer.class::cast).collect(Collectors.toList())) {
+        java.util.List<net.minecraft.entity.Entity> sortedEntities = TeamUtil.getRenderEntitiesSorted();
+        for (int entityIndex = 0; entityIndex < sortedEntities.size(); entityIndex++) {
+            net.minecraft.entity.Entity candidate = sortedEntities.get(entityIndex);
+            if (!(candidate instanceof EntityPlayer) || !this.shouldRender((EntityPlayer) candidate)) continue;
+            EntityPlayer player = (EntityPlayer) candidate;
             double dx = (player.lastTickPosX + (player.posX - player.lastTickPosX) * event.getPartialTicks()) - mc.thePlayer.posX;
             double dz = (player.lastTickPosZ + (player.posZ - player.lastTickPosZ) * event.getPartialTicks()) - mc.thePlayer.posZ;
 

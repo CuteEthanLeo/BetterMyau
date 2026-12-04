@@ -23,7 +23,6 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 
 import java.awt.*;
-import java.util.stream.Collectors;
 
 public class Indicators extends Module {
     private static final Minecraft mc = Minecraft.getMinecraft();
@@ -91,6 +90,20 @@ public class Indicators extends Module {
         return new Color(-1);
     }
 
+    private final java.util.List<Entity> shown = new java.util.ArrayList<>();
+    private final java.util.Map<Item, ItemStack> stacks = new java.util.IdentityHashMap<>();
+
+    /** One shared stack per projectile kind (they are only drawn, never changed). */
+    private ItemStack indicatorStack(Entity entity) {
+        Item item = this.getIndicatorItem(entity);
+        ItemStack stack = this.stacks.get(item);
+        if (stack == null) {
+            stack = new ItemStack(item);
+            if (this.stacks.size() < 16) this.stacks.put(item, stack);
+        }
+        return stack;
+    }
+
     public Indicators() {
         super("Indicators", false, true);
     }
@@ -100,7 +113,34 @@ public class Indicators extends Module {
         if (!this.isEnabled()) {
             return;
         }
-        for (Entity entity : TeamUtil.getRenderEntitiesSorted().stream().filter(this::shouldRender).collect(Collectors.toList())) {
+        // Only projectiles matter: pick them out first, then order just those far to near (the
+        // order the full sorted entity list gave them), instead of sorting every entity.
+        java.util.List<Entity> shown = this.shown;
+        shown.clear();
+        java.util.List<Entity> loaded = mc.theWorld.loadedEntityList;
+        for (int i = 0; i < loaded.size(); i++) {
+            Entity entity = loaded.get(i);
+            if (this.shouldRender(entity)) shown.add(entity);
+        }
+        if (shown.isEmpty()) return;
+        for (int i = 1; i < shown.size(); i++) {
+            Entity key = shown.get(i);
+            double keyDistance = mc.getRenderManager().getDistanceToCamera(key.posX, key.posY, key.posZ);
+            int j = i - 1;
+            while (j >= 0) {
+                Entity other = shown.get(j);
+                double otherDistance = mc.getRenderManager().getDistanceToCamera(other.posX, other.posY, other.posZ);
+                int c = Double.compare(keyDistance, otherDistance);
+                if (c < 0 || (c == 0 && key.getEntityId() > other.getEntityId())) break;
+                shown.set(j + 1, other);
+                j--;
+            }
+            shown.set(j + 1, key);
+        }
+        ScaledResolution resolution = new ScaledResolution(mc);
+        float halfWidth = (float) resolution.getScaledWidth() / 2.0f, halfHeight = (float) resolution.getScaledHeight() / 2.0f;
+        for (int n = 0; n < shown.size(); n++) {
+            Entity entity = shown.get(n);
             float offset = 10.0f + this.offset.getValue();
             float yawBetween = RotationUtil.getYawBetween(RenderUtil.lerpDouble(Indicators.mc.thePlayer.posX, Indicators.mc.thePlayer.prevPosX, render2DEvent.getPartialTicks()), RenderUtil.lerpDouble(Indicators.mc.thePlayer.posZ, Indicators.mc.thePlayer.prevPosZ, render2DEvent.getPartialTicks()), RenderUtil.lerpDouble(entity.posX, entity.prevPosX, render2DEvent.getPartialTicks()), RenderUtil.lerpDouble(entity.posZ, entity.prevPosZ, render2DEvent.getPartialTicks()));
             if (Indicators.mc.gameSettings.thirdPersonView == 2) {
@@ -111,15 +151,15 @@ public class Indicators extends Module {
             GlStateManager.pushMatrix();
             GlStateManager.disableDepth();
             GlStateManager.scale(this.scale.getValue(), this.scale.getValue(), 0.0f);
-            GlStateManager.translate((float) new ScaledResolution(mc).getScaledWidth() / 2.0f / this.scale.getValue(), (float) new ScaledResolution(mc).getScaledHeight() / 2.0f / this.scale.getValue(), 0.0f);
+            GlStateManager.translate(halfWidth / this.scale.getValue(), halfHeight / this.scale.getValue(), 0.0f);
             // 图标下的小玻璃底座
             myau.ui.glass.Draw.syncGuiScale();
             myau.ui.GlassTheme.panel(offset * x - 11.0f, offset * z - 11.0f, 22.0f, 25.0f, 8.0f, 0.5f);
             GlStateManager.pushMatrix();
             GlStateManager.translate((offset + 0.0f) * x - 8.0f, (offset + 0.0f) * z - 8.0f, -300.0f);
-            mc.getRenderItem().renderItemAndEffectIntoGUI(new ItemStack(this.getIndicatorItem(entity)), 0, 0);
+            mc.getRenderItem().renderItemAndEffectIntoGUI(this.indicatorStack(entity), 0, 0);
             GlStateManager.popMatrix();
-            String string = String.format("%dm", (int) Indicators.mc.thePlayer.getDistanceToEntity(entity));
+            String string = (int) Indicators.mc.thePlayer.getDistanceToEntity(entity) + "m";
             GlStateManager.pushMatrix();
             GlStateManager.translate(offset * x, offset * z + 3.5f, -100.0f);
             GlStateManager.disableLighting();

@@ -1,9 +1,11 @@
 package myau.mixin;
 
 import myau.management.RotationState;
+import myau.util.perf.OcclusionCuller;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.spongepowered.asm.mixin.Mixin;
@@ -27,6 +29,23 @@ public abstract class MixinRenderManager {
     private float _prevRotationPitch;
     @Unique
     private float _rotationPitch;
+
+    /**
+     * Occlusion culling for entities that are not living (items, item frames, paintings, XP
+     * orbs): completely hidden ones are skipped, shadow included. Living entities are handled in
+     * MixinRendererLivingEntity, which still draws their name tags.
+     */
+    @Inject(
+            method = {"doRenderEntity"},
+            at = {@At("HEAD")},
+            cancellable = true
+    )
+    private void bettermyau$cullHidden(Entity entity, double x, double y, double z, float yaw, float partialTicks,
+                                       boolean hideDebugBox, CallbackInfoReturnable<Boolean> callbackInfoReturnable) {
+        if (!(entity instanceof EntityLivingBase) && OcclusionCuller.isCulled(entity)) {
+            callbackInfoReturnable.setReturnValue(false);
+        }
+    }
 
     @Inject(
             method = {"renderEntityStatic"},

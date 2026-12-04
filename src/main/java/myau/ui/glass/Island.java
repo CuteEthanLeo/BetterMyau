@@ -1232,6 +1232,8 @@ public final class Island {
     }
 
     private static void beginItems() {
+        // Vanilla's item renderer is not Draw: end any glass batch the caller is in first.
+        Draw.flush();
         GlStateManager.pushMatrix();
         GlStateManager.enableDepth();
         GlStateManager.depthMask(true);

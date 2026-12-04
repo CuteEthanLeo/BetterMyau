@@ -291,10 +291,13 @@ public final class EventManager {
     private static void invoke(MethodData data, Event argument) {
         boolean render = GL_DEBUG && isRenderEvent(argument);
         if (render) checkGl("before", data, argument);
+        boolean timed = myau.util.perf.FrameProfiler.ON;
+        long start = timed ? System.nanoTime() : 0L;
         try {
             data.getTarget().invoke(data.getSource(), argument);
             if (render) checkGl("inside", data, argument);
         } catch (InvocationTargetException e) {
+            if (timed) myau.util.perf.FrameProfiler.swallowedError();
             // A render handler that throws does so every frame; log each kind of failure once.
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             String key = data.getSource().getClass().getSimpleName() + "." + data.getTarget().getName() + " " + cause.getClass().getName();
@@ -303,6 +306,8 @@ public final class EventManager {
             }
         } catch (IllegalAccessException | IllegalArgumentException e) {
             LOGGER.error("Cannot invoke event handler {}.{}", data.getSource().getClass().getSimpleName(), data.getTarget().getName(), e);
+        } finally {
+            if (timed) myau.util.perf.FrameProfiler.listener(data.getSource(), System.nanoTime() - start);
         }
     }
 

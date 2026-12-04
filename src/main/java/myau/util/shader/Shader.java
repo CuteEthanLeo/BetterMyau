@@ -57,6 +57,6 @@ public abstract class Shader {
     }
 
     public void stop() {
-        GL20.glUseProgram(0);
+        myau.ui.glass.GlCache.useProgram(0);
     }
 }

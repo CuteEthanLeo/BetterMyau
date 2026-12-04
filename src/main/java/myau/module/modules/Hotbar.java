@@ -70,6 +70,8 @@ public class Hotbar extends Module {
         GlState.hudDefaults();
         Draw.useGuiScale();
         Dock.render(this, (EntityPlayer) mc.getRenderViewEntity(), event.getPartialTicks());
-        GlState.hudDefaults();
+        // Dock draws through Draw, SmoothFont and vanilla's item renderer, all of which keep
+        // GlStateManager's cache true: setting the values is enough, no forced resync.
+        GlState.hudState();
     }
 }

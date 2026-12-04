@@ -1,26 +1,14 @@
 package myau.module.modules;
 
 import myau.module.Module;
-import net.minecraft.client.Minecraft;
 
+/**
+ * Lets the third-person camera pass through blocks. The camera collision and fog changes live
+ * in MixinEntityRenderer; chunk occlusion is only relaxed while the camera actually sits inside
+ * an opaque block (RenderTracker.cameraInOpaque), so toggling needs no chunk rebuild.
+ */
 public class ViewClip extends Module {
-    private static final Minecraft mc = Minecraft.getMinecraft();
-
     public ViewClip() {
         super("ViewClip", false);
-    }
-
-    @Override
-    public void onEnabled() {
-        if (mc.theWorld != null) {
-            mc.renderGlobal.loadRenderers();
-        }
-    }
-
-    @Override
-    public void onDisabled() {
-        if (mc.theWorld != null) {
-            mc.renderGlobal.loadRenderers();
-        }
     }
 }

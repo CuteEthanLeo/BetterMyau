@@ -32,10 +32,9 @@ public final class LyricSatellite extends Island.Satellite {
     /** How far the current line has scrolled; the outgoing line keeps where it was. */
     private float scroll, previousScroll;
     private long timeMs;
-    /** Characters of the song not drawn yet, rasterised a few per frame so a new line never waits on them. */
+    /** Characters of the song, rasterised in the background so a new line never waits on them. */
     private String warm = "";
     private int warmAt;
-    private static final int WARM_PER_FRAME = 24;
 
     public LyricSatellite(MusicHud hud) {
         this.hud = hud;
@@ -106,14 +105,16 @@ public final class LyricSatellite extends Island.Satellite {
         return out.toString();
     }
 
-    /** Measuring a string makes the font rasterise any glyph it lacks: do a few now. */
+    /**
+     * Hands the song's characters to the font's background rasteriser once, so a new line never
+     * waits on AWT; the glyphs are uploaded as they come in. The translation font gets them too.
+     */
     private void warmUp() {
         if (this.warmAt >= this.warm.length()) return;
-        int end = Math.min(this.warm.length(), this.warmAt + WARM_PER_FRAME);
-        String part = this.warm.substring(this.warmAt, end);
-        font().width(part);
-        if (this.hud.translation.getValue()) small().width(part);
-        this.warmAt = end;
+        String part = this.warmAt == 0 ? this.warm : this.warm.substring(this.warmAt);
+        font().prefetch(part);
+        if (this.hud.translation.getValue()) small().prefetch(part);
+        this.warmAt = this.warm.length();
     }
 
     private boolean translated() {

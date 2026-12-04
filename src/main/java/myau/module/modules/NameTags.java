@@ -167,10 +167,10 @@ public class NameTags extends Module {
             this.lastSweepTick = tick;
         }
 
-        modelView.clear(); projection.clear(); viewport.clear();
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelView);
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projection);
-        GL11.glGetInteger(GL11.GL_VIEWPORT, viewport);
+        // The world camera matrices vanilla already read this frame: no GL query (it would stall).
+        myau.ui.glass.GlCache.copyModelView(modelView);
+        myau.ui.glass.GlCache.copyProjection(projection);
+        myau.ui.glass.GlCache.copyViewport(viewport);
         double renderX = ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosX();
         double renderY = ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosY();
         double renderZ = ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosZ();
@@ -276,6 +276,7 @@ public class NameTags extends Module {
         long now = System.currentTimeMillis();
         myau.ui.glass.Draw.useGuiScale();
         float gui = myau.ui.glass.Draw.scale();
+        this.guiPixels = gui;
         float toUnits = 1.0F / gui;
         // Tags are drawn up to ~2x the GUI size; rasterise glyphs at twice the GUI scale so
         // they stay sharp. Positions stay in GUI units (the GL matrix is the overlay one).
@@ -370,11 +371,13 @@ public class NameTags extends Module {
             if (count > 0) {
                 int offset = count * -8, slot = 0;
                 GlStateManager.enableDepth();   // block items need it
+                // One depth clear for the row, and only where the row is: icons of tags drawn
+                // earlier must not hide these, the rest of the screen does not matter.
+                this.clearDepthRect(offset, -itemsHeight - 16, count * 16, 16, 1.0F);
                 for (int i = 4; i >= 0; i--) {
                     ItemStack itemStack = (i == 0) ? player.getHeldItem() : player.inventory.armorInventory[i - 1];
                     if (itemStack == null) continue;
-                    // One depth clear for the row, not one whole-screen clear per icon.
-                    RenderUtil.renderItemInGUI(itemStack, offset + slot * 16, -itemsHeight - 16, slot == 0);
+                    RenderUtil.renderItemInGUI(itemStack, offset + slot * 16, -itemsHeight - 16, false);
                     slot++;
                 }
                 itemsHeight += 16;
@@ -395,13 +398,43 @@ public class NameTags extends Module {
                 GlStateManager.pushMatrix();
                 GlStateManager.scale(0.5F, 0.5F, 1.0F);
                 int offset = activeEffects.size() * -9;
+                // Inside the 0.5 scale above, which Draw's transform does not know about.
+                this.clearDepthRect(offset, -(itemsHeight * 2) - 18, activeEffects.size() * 18, 18, 0.5F);
                 for (int i = 0; i < activeEffects.size(); i++) {
-                    RenderUtil.renderPotionEffect(activeEffects.get(i), offset + i * 18, -(itemsHeight * 2) - 18, i == 0);
+                    RenderUtil.renderPotionEffect(activeEffects.get(i), offset + i * 18, -(itemsHeight * 2) - 18, false);
                 }
                 GlStateManager.popMatrix();
                 GlStateManager.disableDepth();
             }
         }
+    }
+
+    private float guiPixels = 2.0F;
+    private final float[] rowRect = new float[4];
+
+    /**
+     * Clears the depth buffer inside one icon row only (plus a unit of margin), instead of the
+     * whole screen: a full clear per tag made every tag pay for a full-screen depth write.
+     * {@code extra} is a GL scale applied after the Draw transform (the potion row's 0.5).
+     */
+    private void clearDepthRect(float x, float y, float w, float h, float extra) {
+        myau.ui.glass.Draw.toScreen(x * extra, y * extra, w * extra, h * extra, this.rowRect);
+        float left = Math.min(this.rowRect[0], this.rowRect[0] + this.rowRect[2]);
+        float right = Math.max(this.rowRect[0], this.rowRect[0] + this.rowRect[2]);
+        float top = Math.min(this.rowRect[1], this.rowRect[1] + this.rowRect[3]);
+        float bottom = Math.max(this.rowRect[1], this.rowRect[1] + this.rowRect[3]);
+        float margin = 1.0F;
+        int x0 = Math.max(0, (int) Math.floor((left - margin) * this.guiPixels));
+        int x1 = Math.min(mc.displayWidth, (int) Math.ceil((right + margin) * this.guiPixels));
+        // GL window coordinates count from the bottom edge.
+        int y0 = Math.max(0, mc.displayHeight - (int) Math.ceil((bottom + margin) * this.guiPixels));
+        int y1 = Math.min(mc.displayHeight, mc.displayHeight - (int) Math.floor((top - margin) * this.guiPixels));
+        if (x1 <= x0 || y1 <= y0) return;
+        GlStateManager.depthMask(true);
+        GL11.glEnable(GL11.GL_SCISSOR_TEST);
+        GL11.glScissor(x0, y0, x1 - x0, y1 - y0);
+        GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
     }
 
     // ==========================================
