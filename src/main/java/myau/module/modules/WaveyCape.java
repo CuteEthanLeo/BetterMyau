@@ -266,6 +266,26 @@ public class WaveyCape extends Module {
             }
         }
 
+        // A few relaxation passes cannot hold 16 links against gravity and the running wind: the
+        // chain stretched to two or three cape lengths. Walk it from the shoulders and put every
+        // point back at exactly one segment from the one before, so the cloth never grows.
+        for (int i = 1; i < count; i++) {
+            int a = (i - 1) * 3, b = i * 3;
+            double dx = world[b] - world[a], dy = world[b + 1] - world[a + 1], dz = world[b + 2] - world[a + 2];
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (distance < 1.0E-6) {
+                // Collapsed onto its neighbour: hang it straight down.
+                dx = 0;
+                dy = -1;
+                dz = 0;
+                distance = 1;
+            }
+            double k = segmentWorld / distance;
+            world[b] = world[a] + dx * k;
+            world[b + 1] = world[a + 1] + dy * k;
+            world[b + 2] = world[a + 2] + dz * k;
+        }
+
         System.arraycopy(chain.model, 0, chain.modelPrev, 0, chain.model.length);
         for (int i = 0; i < count; i++) {
             this.frame.toModel(world, i * 3, this.scratch);

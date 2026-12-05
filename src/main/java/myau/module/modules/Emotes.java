@@ -5,7 +5,6 @@ import myau.event.EventTarget;
 import myau.event.types.EventType;
 import myau.events.AttackEvent;
 import myau.events.LoadWorldEvent;
-import myau.events.PacketEvent;
 import myau.events.Render3DEvent;
 import myau.events.TickEvent;
 import myau.module.Module;
@@ -21,8 +20,9 @@ import myau.util.TeamUtil;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.entity.item.EntityArmorStand;
+import net.minecraft.entity.monster.IMob;
 import net.minecraft.entity.player.EntityPlayer;
-import net.minecraft.network.play.server.S19PacketEntityStatus;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.Vec3;
 import org.lwjgl.opengl.GL11;
@@ -30,7 +30,6 @@ import org.lwjgl.opengl.GL11;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -38,16 +37,22 @@ import java.util.concurrent.ThreadLocalRandom;
  * a combo on them, they land one on you, they are nearly dead, or they die. The faces pop in on a
  * spring, wobble on each new hit, float gently and fade out.
  * <p>
- * Hits count only once the server confirms them ({@code S19PacketEntityStatus} op code 2 on the
- * player just attacked, as in {@link Crosshair}); getting hit yourself breaks your combos.
+ * A hit counts once the server confirms it: the attacked player's hurt animation starts
+ * ({@code hurtTime} goes up, which the client only does on the server's hurt status) shortly after
+ * you swung at them. Watching hurtTime instead of the packet also works through Via, whose newer
+ * servers send a different hurt packet that is translated on the way.
+ * <p>
+ * ALWAYS skips only bots and, with the Teams module on, team mates. It does not use the
+ * name-prefix team guess: servers that give every normal player the same rank prefix
+ * ("[玩家]") would make everyone a team mate.
  */
 public class Emotes extends Module {
     private static final int COMBO = 0, TARGET = 1, ALWAYS = 2;
     private static final int AUTO = 0, CUSTOM = 7;
     /** Hits further apart than this do not chain into one combo. */
-    private static final long COMBO_WINDOW_MS = 2000;
-    /** How long after an attack a hurt packet still counts as its confirmation. */
-    private static final long CONFIRM_NS = 700_000_000L;
+    private static final long COMBO_WINDOW_MS = 2500;
+    /** How long after an attack the target's hurt animation still counts as its confirmation. */
+    private static final long CONFIRM_MS = 700;
     private static final float DEATH_SECONDS = 1.2f;
     private static final double MAX_DISTANCE = 48;
 
@@ -59,15 +64,17 @@ public class Emotes extends Module {
     public final TextProperty customFile = new TextProperty("custom-file", "emote.png", () -> this.style.getValue() == CUSTOM);
     public final FloatProperty size = new FloatProperty("size", 1.0F, 0.6F, 1.6F);
     public final BooleanProperty deathFace = new BooleanProperty("death-face", true);
+    /** Mobs get faces too (ALWAYS: hostile mobs only, so farms do not fill up with faces). */
+    public final BooleanProperty mobs = new BooleanProperty("mobs", true);
 
     /** Faces by entity id. Client thread only. */
     private final Map<Integer, Face> faces = new HashMap<>();
-    /** Entity ids from hurt packets, filled on the network thread, drained each tick. */
-    private final ConcurrentLinkedQueue<Integer> hurt = new ConcurrentLinkedQueue<>();
+    /** Each player's hurtTime last tick, to see a new hurt animation start. Client thread only. */
+    private final Map<Integer, Integer> lastHurtTime = new HashMap<>();
     private final Anim.Clock clock = new Anim.Clock();
 
-    private volatile int attackedId = -1;
-    private volatile long attackedAt;
+    /** Players you swung at, with the time (ms) of the swing. Client thread only. */
+    private final Map<Integer, Long> attacked = new HashMap<>();
 
     public Emotes() {
         super("Emotes", false);
@@ -105,56 +112,77 @@ public class Emotes extends Module {
         return face;
     }
 
+    private void clearAll() {
+        this.faces.clear();
+        this.lastHurtTime.clear();
+        this.attacked.clear();
+    }
+
     @Override
     public void onDisabled() {
-        this.faces.clear();
-        this.hurt.clear();
+        this.clearAll();
     }
 
     @EventTarget
     public void onLoadWorld(LoadWorldEvent event) {
-        this.faces.clear();
-        this.hurt.clear();
+        this.clearAll();
     }
 
     @EventTarget
     public void onAttack(AttackEvent event) {
-        if (!this.isEnabled() || !(event.getTarget() instanceof EntityPlayer) || event.getTarget() == mc.thePlayer) return;
-        this.attackedId = event.getTarget().getEntityId();
-        this.attackedAt = System.nanoTime();
+        if (!this.isEnabled() || !eligible(event.getTarget())) return;
+        this.attacked.put(event.getTarget().getEntityId(), System.currentTimeMillis());
     }
 
-    @EventTarget
-    public void onPacket(PacketEvent event) {
-        if (!this.isEnabled() || event.getType() != EventType.RECEIVE || !(event.getPacket() instanceof S19PacketEntityStatus)) return;
-        S19PacketEntityStatus status = (S19PacketEntityStatus) event.getPacket();
-        if (status.getOpCode() != 2 || mc.theWorld == null) return;
-        Entity entity = status.getEntity(mc.theWorld);
-        if (entity == null) return;
-        int id = entity.getEntityId();
-        // Network thread: only queue it, the tick does the rest.
-        if (entity == mc.thePlayer || (id == this.attackedId && System.nanoTime() - this.attackedAt < CONFIRM_NS)) this.hurt.add(id);
+    /** Whether a hurt animation that just started on this player is (most likely) your hit. */
+    private boolean yourHit(int id, long now) {
+        Long at = this.attacked.get(id);
+        return at != null && now - at <= CONFIRM_MS;
+    }
+
+    /** Whether this entity can wear a face: another player, or a mob while {@code mobs} is on. */
+    private boolean eligible(Entity entity) {
+        if (!(entity instanceof EntityLivingBase) || entity == mc.thePlayer || entity instanceof EntityArmorStand) return false;
+        return entity instanceof EntityPlayer || this.mobs.getValue();
+    }
+
+    /** Living things (you included) whose hurt animation started since last tick. */
+    private java.util.List<EntityLivingBase> newlyHurt() {
+        java.util.List<EntityLivingBase> list = new java.util.ArrayList<>();
+        java.util.Set<Integer> present = new java.util.HashSet<>();
+        for (Entity entity : mc.theWorld.loadedEntityList) {
+            if (entity != mc.thePlayer && (!eligible(entity) || entity.getDistanceToEntity(mc.thePlayer) > MAX_DISTANCE)) continue;
+            EntityLivingBase living = (EntityLivingBase) entity;
+            int id = living.getEntityId();
+            present.add(id);
+            Integer before = this.lastHurtTime.put(id, living.hurtTime);
+            // The client sets hurtTime to its maximum only on the server's hurt status, then counts down.
+            if (before != null && living.hurtTime > before && living.hurtTime >= living.maxHurtTime - 1) list.add(living);
+        }
+        this.lastHurtTime.keySet().retainAll(present);
+        return list;
     }
 
     @EventTarget
     public void onTick(TickEvent event) {
         if (!this.isEnabled() || event.getType() != EventType.POST) return;
         if (mc.thePlayer == null || mc.theWorld == null) {
-            this.faces.clear();
-            this.hurt.clear();
+            this.clearAll();
             return;
         }
         long now = System.currentTimeMillis();
         int needed = this.comboHits.getValue();
         long show = (long) (this.duration.getValue() * 1000);
         int mode = this.trigger.getValue();
+        this.attacked.values().removeIf(at -> now - at > 5000);
 
-        for (Integer id; (id = this.hurt.poll()) != null; ) {
-            if (id == mc.thePlayer.getEntityId()) {
-                // Getting hit breaks your combos; whoever hit you builds theirs.
-                for (Face face : this.faces.values()) face.combo = 0;
-                EntityPlayer attacker = likelyAttacker();
-                if (attacker != null && !TeamUtil.isFriend(attacker)) {
+        for (EntityLivingBase hurtPlayer : newlyHurt()) {
+            int id = hurtPlayer.getEntityId();
+            if (hurtPlayer == mc.thePlayer) {
+                // Whoever hit you builds their combo. Yours is not wiped: in a real trade both
+                // sides land hits, and a combo only ends when its window runs out.
+                EntityLivingBase attacker = likelyAttacker();
+                if (attacker != null && !friend(attacker)) {
                     Face face = face(attacker.getEntityId());
                     face.theirCombo = now - face.theirComboAt <= COMBO_WINDOW_MS ? face.theirCombo + 1 : 1;
                     face.theirComboAt = now;
@@ -162,8 +190,7 @@ public class Emotes extends Module {
                     else if (now < face.until) face.wobble = true;
                 }
             } else {
-                Entity entity = mc.theWorld.getEntityByID(id);
-                if (!(entity instanceof EntityPlayer) || TeamUtil.isFriend((EntityPlayer) entity)) continue;
+                if (!yourHit(id, now) || friend(hurtPlayer)) continue;
                 Face face = face(id);
                 face.combo = now - face.comboAt <= COMBO_WINDOW_MS ? face.combo + 1 : 1;
                 face.comboAt = now;
@@ -176,13 +203,14 @@ public class Emotes extends Module {
         if (mode == TARGET) {
             KillAura aura = (KillAura) Myau.moduleManager.modules.get(KillAura.class);
             EntityLivingBase target = aura != null && aura.isEnabled() ? aura.getTarget() : null;
-            if (target instanceof EntityPlayer && target != mc.thePlayer) reveal(face(target.getEntityId()), now + 300);
+            if (eligible(target)) reveal(face(target.getEntityId()), now + 300);
         } else if (mode == ALWAYS) {
-            for (EntityPlayer player : mc.theWorld.playerEntities) {
-                if (player == mc.thePlayer || player.getDistanceToEntity(mc.thePlayer) > MAX_DISTANCE) continue;
-                boolean friend = TeamUtil.isFriend(player);
-                if (!friend && (TeamUtil.isBot(player) || TeamUtil.isSameTeam(player))) continue;
-                Face face = face(player.getEntityId());
+            for (Entity entity : mc.theWorld.loadedEntityList) {
+                if (!eligible(entity) || entity.getDistanceToEntity(mc.thePlayer) > MAX_DISTANCE) continue;
+                if (!(entity instanceof EntityPlayer) && !(entity instanceof IMob)) continue;
+                boolean friend = friend(entity);
+                if (entity instanceof EntityPlayer && !friend && (TeamUtil.isBot((EntityPlayer) entity) || teamMate((EntityPlayer) entity))) continue;
+                Face face = face(entity.getEntityId());
                 face.friend = friend;
                 reveal(face, now + 300);
             }
@@ -192,7 +220,7 @@ public class Emotes extends Module {
             Face face = iterator.next();
             if (face.dying) continue;
             Entity entity = mc.theWorld.getEntityByID(face.id);
-            boolean dead = !(entity instanceof EntityPlayer) || !entity.isEntityAlive() || ((EntityPlayer) entity).getHealth() <= 0;
+            boolean dead = !(entity instanceof EntityLivingBase) || !entity.isEntityAlive() || ((EntityLivingBase) entity).getHealth() <= 0;
             if (!dead) {
                 face.x = entity.posX;
                 face.y = eyeY(entity, entity.posY);
@@ -214,6 +242,16 @@ public class Emotes extends Module {
         }
     }
 
+    private static boolean friend(Entity entity) {
+        return entity instanceof EntityPlayer && TeamUtil.isFriend((EntityPlayer) entity);
+    }
+
+    /** A team mate by the Teams module's rules, and only while that module is on. */
+    private static boolean teamMate(EntityPlayer player) {
+        Teams teams = (Teams) Myau.moduleManager.modules.get(Teams.class);
+        return teams != null && teams.isInYourTeam(player);
+    }
+
     private static void reveal(Face face, long until) {
         face.until = Math.max(face.until, until);
     }
@@ -225,12 +263,13 @@ public class Emotes extends Module {
     }
 
     /** The player most likely to have just hit you: close by and looking straight at you. */
-    private EntityPlayer likelyAttacker() {
-        EntityPlayer best = null;
+    private EntityLivingBase likelyAttacker() {
+        EntityLivingBase best = null;
         double bestAngle = Math.toRadians(50);
         Vec3 me = mc.thePlayer.getPositionEyes(1);
-        for (EntityPlayer player : mc.theWorld.playerEntities) {
-            if (player == mc.thePlayer || player.getDistanceToEntity(mc.thePlayer) > 6) continue;
+        for (Entity entity : mc.theWorld.loadedEntityList) {
+            if (!eligible(entity) || entity.getDistanceToEntity(mc.thePlayer) > 6) continue;
+            EntityLivingBase player = (EntityLivingBase) entity;
             Vec3 look = player.getLook(1);
             Vec3 toMe = me.subtract(player.getPositionEyes(1)).normalize();
             double angle = Math.acos(Math.max(-1, Math.min(1, look.dotProduct(toMe))));
@@ -343,7 +382,9 @@ public class Emotes extends Module {
             // Push the picture out of the head towards the camera so it sits over the face.
             double towardX = -dx, towardY = viewerEye - dy, towardZ = -dz;
             double length = Math.sqrt(towardX * towardX + towardY * towardY + towardZ * towardZ);
-            double push = Math.min(0.55, length * 0.5);
+            // Out to just in front of the body: a big slime is far wider than a player's head.
+            double halfWidth = entity != null ? entity.width * 0.5 : 0.3;
+            double push = Math.min(Math.max(0.55, halfWidth + 0.25), length * 0.5);
             dx += towardX / length * push;
             dy += towardY / length * push;
             dz += towardZ / length * push;
@@ -358,7 +399,9 @@ public class Emotes extends Module {
             GlStateManager.translate(dx, dy + bob + rise, dz);
             FxRenderUtil.billboard();
             GlStateManager.rotate(tilt, 0, 0, 1);
-            float s = 0.62f * this.size.getValue() * Math.max(0, scale);
+            // Grows a little with the wearer, so a face on a big mob is not a dot.
+            float grow = entity != null ? (float) Math.sqrt(Math.max(1.0, entity.width / 0.6)) : 1;
+            float s = 0.62f * grow * this.size.getValue() * Math.max(0, scale);
             GlStateManager.scale(-s, -s, s);
             float w = aspect >= 1 ? 1 : aspect, h = aspect >= 1 ? 1 / aspect : 1;
             FxRenderUtil.texturedQuad(-w / 2, -h / 2, w, h, 0xFFFFFF, Math.max(0, Math.min(1, alpha)));

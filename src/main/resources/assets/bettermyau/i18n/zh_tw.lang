@@ -1581,3 +1581,4 @@ setting.HUD.menu-layout=主選單版面
 mode.HUD.menu-layout.CLASSIC=經典
 mode.HUD.menu-layout.SIDE=側欄
 mode.HUD.menu-background.NEBULA=深海星霧
+setting.Emotes.mobs=對怪物生效

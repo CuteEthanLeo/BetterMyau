@@ -1576,3 +1576,4 @@ setting.HUD.menu-layout=Раскладка главного меню
 mode.HUD.menu-layout.CLASSIC=Классика
 mode.HUD.menu-layout.SIDE=Боковая панель
 mode.HUD.menu-background.NEBULA=Туманность
+setting.Emotes.mobs=Также на мобах

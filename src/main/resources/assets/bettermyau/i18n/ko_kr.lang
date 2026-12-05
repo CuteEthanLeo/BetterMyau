@@ -1589,3 +1589,4 @@ setting.HUD.menu-layout=메인 메뉴 레이아웃
 mode.HUD.menu-layout.CLASSIC=클래식
 mode.HUD.menu-layout.SIDE=사이드바
 mode.HUD.menu-background.NEBULA=네뷸라
+setting.Emotes.mobs=몹에도 표시

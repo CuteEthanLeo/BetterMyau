@@ -1504,3 +1504,4 @@ setting.HUD.menu-layout=Disposition du menu principal
 mode.HUD.menu-layout.CLASSIC=Classique
 mode.HUD.menu-layout.SIDE=Barre latérale
 mode.HUD.menu-background.NEBULA=Nébuleuse
+setting.Emotes.mobs=Aussi sur les mobs

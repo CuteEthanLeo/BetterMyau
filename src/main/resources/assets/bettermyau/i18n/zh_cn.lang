@@ -1569,3 +1569,4 @@ setting.HUD.menu-layout=主菜单布局
 mode.HUD.menu-layout.CLASSIC=经典
 mode.HUD.menu-layout.SIDE=侧栏
 mode.HUD.menu-background.NEBULA=深海星雾
+setting.Emotes.mobs=对怪物生效

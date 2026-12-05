@@ -1548,3 +1548,4 @@ setting.HUD.menu-layout=メインメニューのレイアウト
 mode.HUD.menu-layout.CLASSIC=クラシック
 mode.HUD.menu-layout.SIDE=サイドバー
 mode.HUD.menu-background.NEBULA=ネビュラ
+setting.Emotes.mobs=モブにも表示

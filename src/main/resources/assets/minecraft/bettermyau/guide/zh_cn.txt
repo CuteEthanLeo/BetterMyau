@@ -121,7 +121,7 @@ ClickGui 模块的 `font` 设置（选 Augustus 布局后出现）可以在客�
 | Cape | 选一款披风，包括各国国旗
 | TargetHUD | 目标信息卡（头像、名字、血量），默认吸附在目标身体右侧（`attach-target`），靠近屏幕边缘时换到左侧；目标在身后或屏幕外时回到 `position-x/y`、`offset-x/y` 设的位置
 | FreeLook | 按住绑定键自由环视四周（自动切第三人称），松开回到原视角；`mode` 改成 TOGGLE 则按一下开、再按一下关
-| Emotes | 连击对手时在他脸上弹出一个表情（得意、生气、流汗、骷髅……），`style` 选 AUTO 会按场面自动换；也可以把自己的 PNG 放进 `config/Myau/emotes/`，再在 `custom-file` 填文件名
+| Emotes | 连击对手时在他脸上弹出一个表情（得意、生气、流汗、骷髅……），玩家和怪物都会戴（`mobs` 可关），`style` 选 AUTO 会按场面自动换；也可以把自己的 PNG 放进 `config/Myau/emotes/`，再在 `custom-file` 填文件名
 | KillEffects | 击杀时从对手身上升起一道柔光、地面一圈光环散开，配一声玻璃钟音；也可以换成闪电和雷声
 | WaveyCape | 披风变成会随奔跑、转身和潜行自然飘动的软布
 | ChunkAnimator | 新加载的区块从下方缓缓升起就位，放方块不会重播

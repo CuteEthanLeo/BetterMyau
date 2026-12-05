@@ -1531,3 +1531,4 @@ setting.HUD.menu-layout=Layout do menu principal
 mode.HUD.menu-layout.CLASSIC=Clássico
 mode.HUD.menu-layout.SIDE=Barra lateral
 mode.HUD.menu-background.NEBULA=Nebulosa
+setting.Emotes.mobs=Também em mobs

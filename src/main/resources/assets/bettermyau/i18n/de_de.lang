@@ -1501,3 +1501,4 @@ setting.HUD.menu-layout=Hauptmenü-Layout
 mode.HUD.menu-layout.CLASSIC=Klassisch
 mode.HUD.menu-layout.SIDE=Seitenleiste
 mode.HUD.menu-background.NEBULA=Nebel
+setting.Emotes.mobs=Auch bei Mobs
