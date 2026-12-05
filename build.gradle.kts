@@ -33,7 +33,9 @@ loom {
     launchConfigs {
         "client" {
             // If you don't want mixins, remove these lines
-            property("mixin.debug", "true")
+            // Only the class export (.mixin.out) of mixin.debug: its injection counting fails the
+            // Via mixins' optional (require = 0) redirects that have no target without OptiFine.
+            property("mixin.debug.export", "true")
             arg("--tweakClass", "org.spongepowered.asm.launch.MixinTweaker")
         }
     }

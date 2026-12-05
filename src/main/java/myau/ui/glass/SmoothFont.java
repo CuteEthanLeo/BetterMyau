@@ -491,7 +491,14 @@ public final class SmoothFont {
     // immediate-mode GL calls per glyph. The colour is per vertex (same values the old
     // glColor4f calls set), so the pixels do not change. A private tessellator, so text can
     // never collide with someone else's half-built vanilla buffer.
-    private static final Tessellator TESS = new Tessellator(16384);
+    private static final int TESS_BYTES = 65536;
+    private static final Tessellator TESS = new Tessellator(TESS_BYTES);
+    /**
+     * 1.8.9's WorldRenderer never grows a buffer filled through pos/tex/color (it only checks
+     * the int view, whose position those calls do not move), so a long string, or a halo that
+     * draws every glyph three times, ran off the end. quad() flushes before that happens.
+     */
+    private static final int TESS_MAX_VERTICES = TESS_BYTES / DefaultVertexFormats.POSITION_TEX_COLOR.getNextOffset();
     private final int[] haloA = new int[3];
 
     private static int alpha255(float alpha) {
@@ -500,6 +507,11 @@ public final class SmoothFont {
 
     /** One glyph quad, in the same corner order the immediate-mode code used. */
     private void quad(WorldRenderer wr, Glyph glyph, float x0, float y0, int r, int g, int b, int a) {
+        if (wr.getVertexCount() + 4 > TESS_MAX_VERTICES) {
+            // Same texture stays bound, so drawing what is there and carrying on is invisible.
+            TESS.draw();
+            wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
+        }
         float x1 = x0 + glyph.width * unit, y1 = y0 + glyph.height * unit;
         wr.pos(x0, y1, 0).tex(glyph.u0, glyph.v1).color(r, g, b, a).endVertex();
         wr.pos(x1, y1, 0).tex(glyph.u1, glyph.v1).color(r, g, b, a).endVertex();

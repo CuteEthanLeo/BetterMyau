@@ -69,6 +69,12 @@ public class MyauMixinPlugin implements IMixinConfigPlugin {
     public void tryAddMixinClass(String className) {
         String norm = (className.endsWith(".class") ? className.substring(0, className.length() - ".class".length()) : className).replace("\\", "/").replace("/", ".");
         if (norm.startsWith(this.getMixinPackage() + ".") && !norm.endsWith(".")) {
+            // Mixins handed over by getMixins() never reach shouldApplyMixin (Mixin prepares them
+            // with the plugin suppressed), so the OptiFine-only ones must be left out right here.
+            if (!OptifineMixinGate.applies(norm)) {
+                LOGGER.info("OptiFine not found, skipping {}", norm);
+                return;
+            }
             this.mixins.add(norm.substring(this.getMixinPackage().length() + 1));
         }
     }
