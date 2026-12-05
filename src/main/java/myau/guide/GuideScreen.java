@@ -859,6 +859,8 @@ public final class GuideScreen extends GuiScreen implements TextInputScreen {
                 return "极简暗色";
             case "PLASMA":
                 return "等离子流光";
+            case "NEBULA":
+                return "深海星雾";
             default:
                 return mode;
         }

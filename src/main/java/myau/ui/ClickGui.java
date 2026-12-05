@@ -143,6 +143,10 @@ public class ClickGui extends GuiScreen {
         renderModules.add(Myau.moduleManager.getModule(AttackEffect.class));
         renderModules.add(Myau.moduleManager.getModule(BlockOverlay.class));
         renderModules.add(Myau.moduleManager.getModule(JumpCircle.class));
+        renderModules.add(Myau.moduleManager.getModule(Emotes.class));
+        renderModules.add(Myau.moduleManager.getModule(KillEffects.class));
+        renderModules.add(Myau.moduleManager.getModule(WaveyCape.class));
+        renderModules.add(Myau.moduleManager.getModule(ChunkAnimator.class));
 
         List<Module> playerModules = new ArrayList<>();
         playerModules.add(Myau.moduleManager.getModule(AutoHeal.class));

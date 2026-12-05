@@ -74,7 +74,9 @@ public enum UiSound {
     /** Startup chord, played once when the main menu first appears. */
     BOOT("boot", 5000, 0, false),
     /** A hit confirmed on the crosshair's target. */
-    HIT("hit", 40, 0.02f, false);
+    HIT("hit", 40, 0.02f, false),
+    /** KillEffects' chime when a player you fought dies. */
+    KILL("kill", 250, 0.01f, false);
 
     private static final int CHUNK = 256; // about 6 ms
     /** Chunks kept queued in OpenAL while sounds play: about 23 ms, enough to ride out a late wake-up. */
@@ -134,6 +136,14 @@ public enum UiSound {
         HUD hud = hud();
         if (hud != null && !hud.toggleSound.getValue()) return;
         (enabled ? TOGGLE_ON : TOGGLE_OFF).emit(hud, 1);
+    }
+
+    /**
+     * For sounds a module asks for itself (KillEffects): plays whatever "ui-sounds" says, at the
+     * "ui-sound-volume" level, because the module has its own sound switch.
+     */
+    public void playEffect() {
+        emit(hud(), 1);
     }
 
     /** {@link #SLIDER_TICK} at its plain pitch. */

@@ -203,6 +203,11 @@ public class Myau {
         moduleManager.modules.put(TimerModule.class, new TimerModule());
         moduleManager.modules.put(NoClip.class, new NoClip());
         moduleManager.modules.put(JumpCircle.class, new JumpCircle());
+        // ── inspired by Augustus (own implementations) ──
+        moduleManager.modules.put(Emotes.class, new Emotes());
+        moduleManager.modules.put(KillEffects.class, new KillEffects());
+        moduleManager.modules.put(WaveyCape.class, new WaveyCape());
+        moduleManager.modules.put(ChunkAnimator.class, new ChunkAnimator());
         // ── ported from Zak0 ──
         // ChestAura must stay after AntiFireball / BedNuker: its LOWEST update handler has to run last.
         moduleManager.modules.put(AutoGapple.class, new AutoGapple());

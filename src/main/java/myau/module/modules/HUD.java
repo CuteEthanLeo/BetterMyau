@@ -135,7 +135,9 @@ public class HUD extends Module {
     // The one-time opening of the main menu and its startup sound
     public final BooleanProperty intro = new BooleanProperty("intro", true);
     // The scene behind the main menu and every screen outside a world (see MenuBackdrop)
-    public final ModeProperty menuBackground = new ModeProperty("menu-background", 4, new String[]{"AURORA", "NIGHT", "PANORAMA", "MINIMAL", "PLASMA"});
+    public final ModeProperty menuBackground = new ModeProperty("menu-background", 5, new String[]{"AURORA", "NIGHT", "PANORAMA", "MINIMAL", "PLASMA", "NEBULA"});
+    // Main menu arrangement: CLASSIC (left-aligned words) or SIDE (frosted sidebar, centred title)
+    public final ModeProperty menuLayout = new ModeProperty("menu-layout", 1, new String[]{"CLASSIC", "SIDE"});
     // Picking up and placing items, switching hotbar slots, containers opening
     public final BooleanProperty inventorySounds = new BooleanProperty("inventory-sounds", true, () -> this.uiSounds.getValue());
     // Input method (Chinese and the like) only while typing: off in game so WASD are never eaten by it

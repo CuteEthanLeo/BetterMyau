@@ -23,7 +23,10 @@ BetterMyau 是基于 [OpenMyau](https://github.com/60124808866/OpenMyau)（`Myau
 ![功能一览](images/features.png)
 
 - **磨砂玻璃 UI**：主菜单、各界面、HUD、TargetHUD、通知统一成玻璃风格；主菜单与菜单背景由代码绘制
-  （`myau.ui.glass.MenuBackdrop`，HUD 的 `menu-background` 设置：AURORA 流光 / NIGHT 方块夜景 / PANORAMA 模糊全景 / MINIMAL 纯黑），不需要额外素材
+  （`myau.ui.glass.MenuBackdrop`，HUD 的 `menu-background` 设置：NEBULA 深海星雾 / PLASMA 等离子流光 / AURORA 流光 / NIGHT 方块夜景 / PANORAMA 模糊全景 / MINIMAL 纯黑），不需要额外素材；
+  1.18.0 起主菜单默认是磨砂侧栏布局（HUD 的 `menu-layout`：SIDE / CLASSIC）
+- **Augustus 风格的视觉模块**（1.18.0 起，参考 Augustus 的设计重新实现）：Emotes（连击时在敌人脸上弹出表情，
+  可用 `config/Myau/emotes/` 里自己的 PNG）、KillEffects（击杀柔光与钟音）、WaveyCape（飘动披风）、ChunkAnimator（区块浮现）
 - **三种 ClickGUI 布局**（ClickGui 模块的 `style`，打开时也能切换）：SIDEBAR（左侧分类、右侧模块卡片）、
   PANELS（每个分类一个浮动面板）、AUGUSTUS（紧凑深色窗口）；各自的位置大小保存在 `config/Myau/clickgui-*.json`
 - **跨版本 Via**（1.13.0 起）：内置 ViaVersion / ViaBackwards / ViaRewind / ViaLegacy / ViaAprilFools，

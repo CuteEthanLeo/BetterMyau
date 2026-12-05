@@ -690,7 +690,75 @@ public final class GlassShaders {
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
             "}";
 
-    private static Program shape, glass, image, down, up, copy, downAlpha, upAlpha, glow, aurora, night, plasma;
+    /**
+     * NEBULA: a deep-sea fog. Domain-warped fbm (with a rotation per octave so no grid shows) is
+     * graded from navy through deep teal to azure, with pale mist where the warped fields agree;
+     * a nearer, faster wisp layer gives depth and moves more with the pointer. The centre, where
+     * the title sits, is a darker well and the light gathers toward the edges; a few faint stars
+     * glint where the fog is thin. Fixed palette; ignores c1..c3.
+     * Uniforms: res (pixels), time (seconds), mouse (-1..1, eased).
+     */
+    private static final String NEBULA_FRAGMENT =
+            "#version 120\n" +
+            "uniform vec2 res;\n" +
+            "uniform float time;\n" +
+            "uniform vec2 mouse;\n" +
+            NOISE +
+            "const mat2 ROT = mat2(0.8, -0.6, 0.6, 0.8);\n" +
+            "float fbm3(vec2 p) {\n" +
+            "  float v = 0.0, a = 0.5;\n" +
+            "  for (int i = 0; i < 3; i++) { v += a * noise(p); p = ROT * p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }\n" +
+            "  return v / 0.875;\n" +
+            "}\n" +
+            "float fbm5(vec2 p) {\n" +
+            "  float v = 0.0, a = 0.5;\n" +
+            "  for (int i = 0; i < 5; i++) { v += a * noise(p); p = ROT * p * 2.04 + vec2(1.3, 4.7); a *= 0.5; }\n" +
+            "  return v / 0.96875;\n" +
+            "}\n" +
+            "void main() {\n" +
+            "  vec2 frag = gl_FragCoord.xy;\n" +
+            "  float aspect = res.x / res.y;\n" +
+            "  vec2 uv = frag / res;\n" +
+            "  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);\n" +
+            "  float t = time * 0.018;\n" +
+            // far fog: two levels of warp, then the density
+            "  vec2 pf = p * 1.35 + mouse * 0.018;\n" +
+            "  vec2 q = vec2(fbm3(pf + vec2(0.0, t)), fbm3(pf + vec2(5.2, -t * 0.8)));\n" +
+            "  vec2 r = vec2(fbm3(pf * 1.2 + 2.0 * q + vec2(1.7, 9.2) + t * 0.6), fbm3(pf * 1.2 + 2.0 * q + vec2(8.3, 2.8) - t * 0.5));\n" +
+            "  float f = fbm5(pf * 1.1 + 2.1 * r + vec2(t * 0.4, 0.0));\n" +
+            // near wisps, a little faster and with more parallax
+            "  vec2 pn = p * 2.3 + mouse * 0.045 + vec2(-t * 1.4, t * 0.5);\n" +
+            "  float w = fbm3(pn + 1.6 * r);\n" +
+            "  vec3 navy = vec3(0.008, 0.020, 0.044);\n" +
+            "  vec3 deep = vec3(0.016, 0.085, 0.130);\n" +
+            "  vec3 teal = vec3(0.040, 0.300, 0.360);\n" +
+            "  vec3 azure = vec3(0.150, 0.470, 0.800);\n" +
+            "  vec3 mist = vec3(0.600, 0.840, 0.960);\n" +
+            "  vec3 col = mix(navy, deep, smoothstep(0.15, 0.55, f));\n" +
+            "  col = mix(col, teal, smoothstep(0.42, 0.80, f) * (0.55 + 0.45 * q.y));\n" +
+            "  col = mix(col, azure, smoothstep(0.50, 0.92, f) * smoothstep(0.30, 0.72, r.x) * 0.85);\n" +
+            "  float m = smoothstep(0.62, 1.0, f * 0.6 + w * 0.55);\n" +
+            "  col += mist * m * m * 0.16;\n" +
+            // a darker well in the middle, light gathering toward the edges
+            "  vec2 c = vec2(p.x / aspect, p.y) * vec2(1.25, 1.0);\n" +
+            "  col *= mix(0.45, 1.05, smoothstep(0.05, 0.75, length(c)));\n" +
+            "  col += azure * exp(-uv.y * 4.0) * 0.06 * (0.6 + 0.4 * f);\n" +
+            // sparse faint stars where the fog is thin
+            "  float cellSize = max(2.0, floor(res.y / 360.0));\n" +
+            "  vec2 sc = floor((frag + mouse * 6.0) / cellSize);\n" +
+            "  float s = hash(sc + 17.0);\n" +
+            "  if (s > 0.9975) {\n" +
+            "    float tw = 0.45 + 0.55 * noise(sc * 0.37 + vec2(time * 0.8));\n" +
+            "    col += vec3(0.75, 0.88, 1.0) * (s - 0.9975) * 400.0 * tw * (1.0 - smoothstep(0.35, 0.75, f)) * 0.35;\n" +
+            "  }\n" +
+            "  vec2 v = (uv - 0.5) * vec2(1.1, 1.3);\n" +
+            "  col *= mix(0.72, 1.0, smoothstep(1.15, 0.45, length(v)));\n" +
+            "  col = 1.0 - exp(-col * 1.55);\n" +
+            "  col += (hash(frag + fract(time * 7.13) * 397.0) - 0.5) * 0.018;\n" +
+            "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
+            "}";
+
+    private static Program shape, glass, image, down, up, copy, downAlpha, upAlpha, glow, aurora, night, plasma, nebula;
     private static boolean loaded;
 
     private static void load() {
@@ -708,6 +776,7 @@ public final class GlassShaders {
         aurora = new Program("backdrop-aurora", PASS_VERTEX, AURORA_FRAGMENT);
         night = new Program("backdrop-night", PASS_VERTEX, NIGHT_FRAGMENT);
         plasma = new Program("backdrop-plasma", PASS_VERTEX, PLASMA_FRAGMENT);
+        nebula = new Program("backdrop-nebula", PASS_VERTEX, NEBULA_FRAGMENT);
         int error = GL11.glGetError();
         if (error != 0) Myau.LOGGER.warn("[Glass] GL error {} after shader setup", error);
     }
@@ -724,6 +793,7 @@ public final class GlassShaders {
     public static Program aurora() { load(); return aurora; }
     public static Program night() { load(); return night; }
     public static Program plasma() { load(); return plasma; }
+    public static Program nebula() { load(); return nebula; }
 
     private static Program better;
 

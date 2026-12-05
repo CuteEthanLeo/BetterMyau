@@ -24,9 +24,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The main menu as a left-aligned column of words over the menu scene: the name with an accent
- * bar, the version, then "PLAY" and "SYSTEM" groups of plain-text entries and a row of small
- * links. The signed-in account sits top right; the scene and glass switchers bottom right.
+ * The main menu, in one of two arrangements (HUD {@code menu-layout}):
+ * <ul>
+ *   <li>CLASSIC: a left-aligned column of words over the menu scene: the name with an accent
+ *       bar, the version, then "PLAY" and "SYSTEM" groups of plain-text entries and a row of
+ *       small links. The signed-in account sits top right.</li>
+ *   <li>SIDE (default): a frosted sidebar on the left with the account, a column of buttons and
+ *       the links; the name alone in the middle of the scene; module and setting counts top right.</li>
+ * </ul>
+ * Both have the scene and glass switchers bottom right.
  * <p>
  * Beyond the look: an accent marker that springs between entries, a staggered entrance (handed
  * over from the boot {@link Intro}), keyboard navigation (arrows, Enter, 1-6, R), and a "继续"
@@ -43,6 +49,8 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
 
     private static final float DESIGN_H = 520, ROW = 17.5f, TITLE = 23, ITEM = 10, TRACK = 2.4f;
     private static final int ONLINE = 0xff3ddc84, OFFLINE = 0xffffb340;
+    /** {@link GlassTheme#vividAccent()} for a grey HUD colour, and what the side layout uses instead. */
+    private static final int GREY_ACCENT = 0xff3ed6b5, SIDE_ACCENT = 0xff3a9ad9;
     private static final String NAME = "BETTERMYAU";
 
     private final DesignKit kit = DesignKit.scale(DESIGN_H);
@@ -177,6 +185,7 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
         links.add(new Link(t("音乐", "Music"), () -> mc.displayGuiScreen(new myau.music.ui.MusicScreen())));
         links.add(new Link(plain("options.language"), () -> mc.displayGuiScreen(new GuiLanguage(this, mc.gameSettings, mc.getLanguageManager()))));
         links.add(new Link(t("配置文件夹", "Config folder"), this::openConfigFolder));
+        links.add(new Link(side() ? t("经典布局", "Classic layout") : t("侧栏布局", "Side layout"), this::toggleLayout));
         links.add(new Link(t("关于", "About"), () -> mc.displayGuiScreen(new myau.guide.GuideScreen(this, "about"))));
     }
 
@@ -208,6 +217,18 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
         try {
             if (busy()) {
                 drawBusy();
+            } else if (side()) {
+                trackPointer();
+                layoutSide();
+                drawSideBar();
+                drawSideTitle(dt);
+                drawSideAccount(dt);
+                drawSideEntries(dt);
+                drawSideLinks(dt);
+                drawStats();
+                drawSwitcher(dt);
+                drawFooter();
+                drawToast();
             } else {
                 trackPointer();
                 layout();
@@ -223,7 +244,12 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
             kit.pop();
         }
         if (Intro.running()) {
-            Intro.overlay(this.width, this.height, (colX + titleWidth() / 2) * kit.zoom, titleCenterY * kit.zoom, TITLE * kit.zoom);
+            if (side()) {
+                if (sideW <= 0) layoutSide();
+                Intro.overlay(this.width, this.height, contentCx * kit.zoom, sideTitleCenterY * kit.zoom, SIDE_TITLE * kit.zoom);
+            } else {
+                Intro.overlay(this.width, this.height, (colX + titleWidth() / 2) * kit.zoom, titleCenterY * kit.zoom, TITLE * kit.zoom);
+            }
         }
     }
 
@@ -261,7 +287,10 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
     }
 
     private static int accent() {
-        return GlassTheme.vividAccent();
+        int vivid = GlassTheme.vividAccent();
+        // With the default (grey) HUD colour the side layout takes a soft azure that sits in the
+        // deep-sea scene instead of the classic menu's teal.
+        return vivid == GREY_ACCENT && side() ? SIDE_ACCENT : vivid;
     }
 
     private float titleWidth() {
@@ -512,6 +541,305 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
         });
     }
 
+    // ================================================================ side layout (HUD menu-layout SIDE)
+    //
+    // A frosted sidebar down the left edge holds the account, a column of buttons and the links;
+    // the name stands alone in the middle of the scene, with the module and setting counts top
+    // right. Same entries, keyboard and entrance as the classic layout.
+
+    private static final float SIDE_TITLE = 34, SIDE_TRACK = 1.6f, BTN_H = 21, BTN_GAP = 5, SECTION_GAP = 12, PAD = 14;
+    private static final String SIDE_NAME = BootScreen.NAME;
+    private float sideW, contentCx, sideTitleY, sideTitleCenterY;
+    private final Anim.Smooth parallaxX = new Anim.Smooth(0, 3), parallaxY = new Anim.Smooth(0, 3);
+
+    /** HUD {@code menu-layout} is SIDE (also before the client has loaded: it is the default). */
+    private static boolean side() {
+        HUD hud = hud();
+        return hud == null || hud.menuLayout.getValue() == 1;
+    }
+
+    private void toggleLayout() {
+        HUD hud = hud();
+        if (hud == null) return;
+        hud.menuLayout.setValue(hud.menuLayout.getValue() == 1 ? 0 : 1);
+        // New labels for the new arrangement, and its entrance played briskly.
+        buildEntries();
+        kit.restart();
+        entranceSpeed = 2.2f;
+        focus = -1;
+        lastHovered = null;
+        markerPlaced = false;
+    }
+
+    private static float sideItemHeight(Item item) {
+        return item.sub != null ? BTN_H + 9 : BTN_H;
+    }
+
+    private void layoutSide() {
+        sideW = Math.max(168, Math.min(204, kit.sw * 0.2f));
+        contentCx = sideW + (kit.sw - sideW) / 2;
+        SmoothFont title = SmoothFont.bold(SIDE_TITLE);
+        sideTitleCenterY = kit.sh * 0.47f;
+        sideTitleY = sideTitleCenterY - title.height() / 2;
+        float total = 0;
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0 && items.get(i - 1).section != items.get(i).section) total += SECTION_GAP;
+            total += sideItemHeight(items.get(i)) + (i < items.size() - 1 ? BTN_GAP : 0);
+        }
+        float y = Math.max(64, kit.sh * 0.5f - total / 2);
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            if (i > 0 && items.get(i - 1).section != item.section) y += SECTION_GAP;
+            item.y = y;
+            y += sideItemHeight(item) + BTN_GAP;
+        }
+    }
+
+    private void drawSideBar() {
+        float a = appear(0);
+        if (a <= 0) return;
+        float x = -(1 - a) * 24, w = sideW, h = kit.sh;
+        int accent = accent();
+        Draw.pushAlpha(a);
+        // A soft shadow cast onto the scene, then frosted glass with a dark tint.
+        Draw.shadow(x, -40, w, h + 80, 0, 28, Draw.alpha(0x000000, 0.36f));
+        if (!Draw.blurred(x, 0, w, h, 0, 1)) Draw.rect(x, 0, w, h, 0, 0xf00a1118);
+        Draw.gradientV(x, 0, w, h, 0, Draw.alpha(0x050b12, 0.46f), Draw.alpha(0x03070c, 0.60f));
+        Draw.gradientV(x, 0, w, h * 0.35f, 0, Draw.alpha(0xffffff, 0.035f), Draw.alpha(0xffffff, 0));
+        // Hairlines down the right edge: a faint white one, and the accent fading out at both ends.
+        Draw.rect(x + w - 0.6f, 0, 0.6f, h, 0, Draw.alpha(0xffffff, 0.07f));
+        Draw.gradientV(x + w - 0.6f, 0, 0.6f, h / 2, 0, Draw.alpha(accent, 0), Draw.alpha(accent, 0.55f));
+        Draw.gradientV(x + w - 0.6f, h / 2, 0.6f, h / 2, 0, Draw.alpha(accent, 0.55f), Draw.alpha(accent, 0));
+        // The version, quietly at the foot of the bar.
+        SmoothFont small = SmoothFont.regular(6.5f);
+        small.draw("v" + (Myau.version == null ? "dev" : Myau.version), x + PAD, kit.sh - 16, Draw.alpha(0xffffff, 0.38f));
+        Draw.popAlpha();
+    }
+
+    private void drawSideTitle(float dt) {
+        float alpha = Intro.running() ? Intro.titleAlpha() : appear(0);
+        // The name drifts a few units against the pointer, easing in once the entrance is over.
+        float settle = appear(0.6f);
+        float px = parallaxX.update((kit.mx / Math.max(1, kit.sw) - 0.5f) * 2, dt);
+        float py = parallaxY.update((kit.my / Math.max(1, kit.sh) - 0.5f) * 2, dt);
+        if (alpha <= 0) return;
+        float ox = -px * 3 * settle, oy = -py * 2 * settle;
+        int accent = accent();
+        SmoothFont title = SmoothFont.bold(SIDE_TITLE);
+        float th = title.height(), tw = spacedWidth(title, SIDE_NAME, SIDE_TRACK);
+        float x = contentCx - tw / 2 + ox, y = sideTitleY + oy;
+        Draw.pushAlpha(alpha);
+        Draw.glow(x - 6, y + th * 0.2f, tw + 12, th * 0.6f, th * 0.3f, 34, Draw.alpha(accent, 0.10f));
+        drawSpaced(title, SIDE_NAME, x, y, SIDE_TRACK, GlassTheme.TEXT);
+
+        // A hairline under the name that grows out from the middle.
+        float half = 64 * Anim.outCubic((clock() - 0.25f) / 0.7f);
+        if (Intro.running()) half *= Intro.titleAlpha();
+        float ly = y + th + 8, cx = contentCx + ox;
+        if (half > 0.5f) {
+            Draw.gradientH(cx - half, ly, half, 0.8f, 0.4f, Draw.alpha(accent, 0), Draw.alpha(accent, 0.8f));
+            Draw.gradientH(cx, ly, half, 0.8f, 0.4f, Draw.alpha(accent, 0.8f), Draw.alpha(accent, 0));
+        }
+        float sub = appear(0.4f);
+        if (sub > 0) {
+            SmoothFont small = SmoothFont.regular(7);
+            String line = "MINECRAFT 1.8.9";
+            float sw = spacedWidth(small, line, 1.8f);
+            Draw.pushAlpha(sub);
+            drawSpaced(small, line, cx - sw / 2, ly + 7 + (1 - sub) * 4, 1.8f, Draw.alpha(0xffffff, 0.45f));
+            Draw.popAlpha();
+        }
+        Draw.popAlpha();
+    }
+
+    private void drawSideAccount(float dt) {
+        float a = appear(0.08f);
+        if (a <= 0) return;
+        String name = mc.getSession().getUsername();
+        String token = mc.getSession().getToken();
+        boolean online = token != null && token.length() > 30;
+        int status = online ? ONLINE : OFFLINE;
+        float x = PAD, y = 16, w = sideW - PAD * 2, h = 30, face = 18;
+        Interaction feel = kit.feel("side-account");
+        boolean over = a > 0.6f && kit.over(x, y, w, h);
+        feel.update(over, over && Mouse.isButtonDown(0), dt);
+
+        Draw.pushAlpha(a);
+        Draw.pushTransform(x + w / 2, y + h / 2, feel.scale(0.03f), (1 - a) * -10, 0);
+        Draw.rect(x, y, w, h, 9, Draw.alpha(0xffffff, 0.045f + 0.035f * feel.hot));
+        Draw.outline(x, y, w, h, 9, 0.6f, Draw.alpha(0xffffff, 0.12f + 0.10f * feel.hot), Draw.alpha(0xffffff, 0.04f));
+        float fx = x + 6, fy = y + (h - face) / 2;
+        Faces.draw(fx, fy, face, face / 2, Faces.session());
+        Draw.circle(fx + face - 1.5f, fy + face - 1.5f, 3.4f, 0xff0b1118);
+        Draw.glow(fx + face - 4, fy + face - 4, 5, 5, 2.5f, 3, Draw.alpha(status, 0.6f));
+        Draw.circle(fx + face - 1.5f, fy + face - 1.5f, 2.3f, status);
+
+        SmoothFont nameFont = SmoothFont.regular(8.5f), subFont = SmoothFont.regular(6.5f);
+        float tx = fx + face + 8;
+        float lineH = nameFont.height() + 1.5f + subFont.height(), top = y + (h - lineH) / 2;
+        nameFont.draw(nameFont.trim(name, x + w - 16 - tx), tx, top - 0.5f, GlassTheme.TEXT);
+        subFont.draw(online ? t("正版会话", "Premium session") : t("离线会话", "Offline session"), tx,
+                top + nameFont.height() + 1.5f, Draw.alpha(status, 0.85f));
+        Draw.chevron(x + w - 9, y + h / 2, 2.2f, 0, 1.2f, Draw.mix(Draw.alpha(0xffffff, 0.4f), 0xffffffff, feel.hot));
+        Draw.popTransform();
+        Draw.popAlpha();
+        if (a > 0.6f) kit.hit(x, y, w, h, () -> {
+            feel.pulse();
+            UiSound.CLICK.play();
+            mc.displayGuiScreen(new GuiAccountManager(this));
+        });
+    }
+
+    private void drawSideEntries(float dt) {
+        int accent = accent();
+        // The hovered button fills with the accent, a shade deeper so white text stays crisp on it.
+        int filled = Draw.alpha(Draw.mix(accent | 0xff000000, 0xff000000, 0.14f), 0.9f);
+        SmoothFont font = SmoothFont.regular(9.5f), subFont = SmoothFont.regular(6.5f);
+        float x = PAD, w = sideW - PAD * 2, cx = x + w / 2;
+        Item hovered = null;
+
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            float h = sideItemHeight(item);
+            float a = appear(0.12f + i * 0.045f);
+            if (i > 0 && items.get(i - 1).section != item.section && a > 0) {
+                // A hairline between the play and system groups, fading out at both ends.
+                float ly = item.y - (SECTION_GAP + BTN_GAP) / 2, lw = (w - 20) / 2;
+                Draw.pushAlpha(a);
+                Draw.gradientH(x + 10, ly, lw, 0.6f, 0, Draw.alpha(0xffffff, 0), Draw.alpha(0xffffff, 0.12f));
+                Draw.gradientH(cx, ly, lw, 0.6f, 0, Draw.alpha(0xffffff, 0.12f), Draw.alpha(0xffffff, 0));
+                Draw.popAlpha();
+            }
+            Interaction feel = kit.feel("side-item-" + i);
+            boolean over = a > 0.6f && kit.over(x, item.y, w, h);
+            feel.update(over && focus < 0, over && focus < 0 && Mouse.isButtonDown(0), dt);
+            float keyHot = item.hot.update(focus == i, dt);
+            float hot = Math.max(feel.hot, keyHot);
+            if (focus >= 0 ? focus == i : over) hovered = item;
+            if (a <= 0) continue;
+
+            // Augustus' touch: a hovered button settles 2% smaller, as if pressed into the glass.
+            float scale = (1 - 0.02f * hot) * feel.scale(0.035f);
+            Draw.pushAlpha(a);
+            Draw.pushTransform(cx, item.y + h / 2, scale, (1 - a) * -14, 0);
+            float r = 6;
+            if (hot > 0.01f) Draw.glow(x, item.y, w, h, r, 10, Draw.alpha(accent, 0.26f * hot));
+            Draw.rect(x, item.y, w, h, r, Draw.mix(Draw.alpha(0xffffff, 0.06f), filled, hot));
+            Draw.outline(x, item.y, w, h, r, 0.6f, Draw.alpha(0xffffff, 0.10f + 0.12f * hot), Draw.alpha(0xffffff, 0.03f + 0.05f * hot));
+            int color = Draw.mix(Draw.alpha(0xffffff, 0.86f), 0xffffffff, hot);
+            if (item.sub == null) {
+                font.drawCentered(item.label, cx, font.centerY(item.y, h) - 0.5f, color);
+            } else {
+                float lineH = font.height() + 1 + subFont.height(), top = item.y + (h - lineH) / 2;
+                font.drawCentered(item.label, cx, top - 0.5f, color);
+                subFont.drawCentered(subFont.trim(item.sub, w - 16), cx, top + font.height() + 1, Draw.alpha(0xffffff, 0.55f + 0.3f * hot));
+            }
+            if (focus >= 0) {
+                String keyName = item.key == Keyboard.KEY_R ? "R" : String.valueOf(item.key - Keyboard.KEY_1 + 1);
+                SmoothFont cap = SmoothFont.bold(6.5f);
+                float cw = Math.max(11, cap.width(keyName) + 6), kx = x + w - cw - 5, ky = item.y + (h - 11) / 2;
+                Draw.rect(kx, ky, cw, 11, 3, Draw.alpha(0x000000, 0.25f));
+                Draw.outline(kx, ky, cw, 11, 3, 0.6f, Draw.alpha(0xffffff, 0.3f), Draw.alpha(0xffffff, 0.12f));
+                cap.drawCentered(keyName, kx + cw / 2, cap.centerY(ky, 11) - 0.3f, Draw.alpha(0xffffff, 0.7f));
+            }
+            Draw.popTransform();
+            Draw.popAlpha();
+            if (a > 0.6f) {
+                final int index = i;
+                kit.hit(x, item.y, w, h, () -> {
+                    feel.pulse();
+                    activate(index);
+                });
+            }
+        }
+        // Hover sounds come from each button's Interaction; this only remembers where the pointer was.
+        lastHovered = hovered;
+    }
+
+    /** The links, wrapped into centred rows at the foot of the sidebar. */
+    private void drawSideLinks(float dt) {
+        if (links.isEmpty()) return;
+        float a = appear(0.12f + items.size() * 0.045f + 0.05f);
+        if (a <= 0) return;
+        SmoothFont font = SmoothFont.regular(7.5f);
+        int accent = accent();
+        float maxW = sideW - PAD * 2, h = 12, dotGap = 6 + font.width("·") + 6;
+        // Break into rows that fit the bar.
+        List<int[]> rows = new ArrayList<>();
+        List<Float> rowWidths = new ArrayList<>();
+        int start = 0;
+        float rowW = 0;
+        for (int i = 0; i < links.size(); i++) {
+            float w = font.width(links.get(i).label);
+            float next = i == start ? w : rowW + dotGap + w;
+            if (i > start && next > maxW) {
+                rows.add(new int[]{start, i});
+                rowWidths.add(rowW);
+                start = i;
+                rowW = w;
+            } else {
+                rowW = next;
+            }
+        }
+        rows.add(new int[]{start, links.size()});
+        rowWidths.add(rowW);
+
+        float y = kit.sh - 30 - rows.size() * (h + 3);
+        Draw.pushAlpha(a);
+        for (int r = 0; r < rows.size(); r++) {
+            int[] row = rows.get(r);
+            float x = PAD + (maxW - rowWidths.get(r)) / 2;
+            for (int i = row[0]; i < row[1]; i++) {
+                Link link = links.get(i);
+                float w = font.width(link.label);
+                boolean over = a > 0.6f && kit.over(x - 3, y - 1, w + 6, h + 2);
+                float hot = link.hot.update(over, dt);
+                font.draw(link.label, x, font.centerY(y, h) - 0.4f, Draw.mix(Draw.alpha(0xffffff, 0.55f), 0xffffffff, hot));
+                if (hot > 0.01f) Draw.rect(x + w / 2 * (1 - hot), y + h - 0.5f, w * hot, 0.8f, 0.4f, Draw.alpha(accent, hot));
+                if (i == 0 && !myau.guide.GuideState.seen()) {
+                    double pulse = 0.5 + 0.5 * Math.sin(System.nanoTime() / 1e9 * Math.PI * 1.4);
+                    float dx = x + w + 2.5f, dy = y + 2;
+                    Draw.glow(dx - 1.8f, dy - 1.8f, 3.6f, 3.6f, 1.8f, 3 + (float) pulse * 2, Draw.alpha(0xff4d6d, 0.55f));
+                    Draw.circle(dx, dy, 1.8f, 0xffff4d6d);
+                }
+                if (a > 0.6f) {
+                    Runnable action = link.action;
+                    kit.hit(x - 3, y - 1, w + 6, h + 2, () -> {
+                        UiSound.CLICK.play();
+                        action.run();
+                    });
+                }
+                x += w;
+                if (i < row[1] - 1) {
+                    font.draw("·", x + 6, font.centerY(y, h) - 0.4f, Draw.alpha(0xffffff, 0.3f));
+                    x += dotGap;
+                }
+            }
+            y += h + 3;
+        }
+        Draw.popAlpha();
+    }
+
+    /** Top right: how much the client holds, counted live. */
+    private void drawStats() {
+        float a = appear(0.4f);
+        if (a <= 0) return;
+        int modules = 0, settings = 0;
+        try {
+            if (Myau.moduleManager != null) modules = Myau.moduleManager.modules.size();
+            if (Myau.propertyManager != null) {
+                for (List<?> list : Myau.propertyManager.properties.values()) settings += list.size();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        if (modules == 0) return;
+        String text = modules + t(" 个模块  ·  ", " modules  ·  ") + settings + t(" 项设置", " settings");
+        SmoothFont font = SmoothFont.regular(7.5f);
+        Draw.pushAlpha(a);
+        font.drawRight(text, kit.sw - 20, 18 - (1 - a) * 4, Draw.alpha(0xffffff, 0.55f));
+        Draw.popAlpha();
+    }
+
     // ================================================================ switcher (bottom right)
 
     private void drawSwitcher(float dt) {
@@ -644,7 +972,7 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
         } catch (RuntimeException e) {
             forge = "Minecraft 1.8.9";
         }
-        font.draw(forge, 20, kit.sh - 16, Draw.alpha(0xffffff, 0.34f));
+        font.draw(forge, side() ? sideW + 20 : 20, kit.sh - 16, Draw.alpha(0xffffff, 0.34f));
         Draw.popAlpha();
     }
 
@@ -662,7 +990,7 @@ public class GlassMainMenu extends GuiMainMenu implements myau.util.ime.TextInpu
         }
         float a = Anim.outCubic(t / 0.18f) * (1 - Anim.clamp01((t - 1.5f) / 0.3f));
         Draw.pushAlpha(a);
-        GlassTheme.toast(toast, kit.sw / 2, kit.sh - 52 + (1 - a) * 6);
+        GlassTheme.toast(toast, side() ? contentCx : kit.sw / 2, kit.sh - 52 + (1 - a) * 6);
         Draw.popAlpha();
     }
 

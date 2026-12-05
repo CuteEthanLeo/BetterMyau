@@ -21,7 +21,7 @@ public final class SoundBank {
     public static final String[] NAMES = {
             "click", "toggle-on", "toggle-off", "expand", "collapse", "slider-tick", "open", "close",
             "notify", "success", "error", "hover", "pick", "place", "quick-move", "drop", "hotbar",
-            "inventory-open", "inventory-close", "type", "delete", "scroll-tick", "select", "boot", "hit"
+            "inventory-open", "inventory-close", "type", "delete", "scroll-tick", "select", "boot", "hit", "kill"
     };
 
     private SoundBank() {
@@ -163,6 +163,19 @@ public final class SoundBank {
                         .noise(0, 0.03f, 6, 6000, 0.9f, 0.6f, 0);
                 return tink(clip, 0, 3520, 1f, 50, 0).highpass(120).saturate(1.3f)
                         .room(0.04f, 80).normalize(0.75f).trim();
+            }
+            case "kill": {
+                // A soft glass arpeggio rising through E major (E6, G#6, B6, E7) over a low,
+                // breathy body; restrained rather than triumphant, with a long airy tail.
+                Synth.Clip clip = Synth.clip(1100)
+                        .tone(0, 164.81f, 0.32f, 18, 520, 0)
+                        .noise(0, 20, 220, 2600, 0.7f, 0.08f, 0);
+                tink(clip, 0, 1318.5f, 0.62f, 260, -0.25f);
+                tink(clip, 70, 1661.2f, 0.66f, 300, -0.08f);
+                tink(clip, 140, 1975.5f, 0.7f, 360, 0.08f);
+                clip.bell(210, 2637, 2, 0.9f, 45, 0.62f, 1, 640, 0.25f);
+                return clip.lowpass(12000).highpass(110).saturate(1.1f)
+                        .room(0.24f, 700).normalize(0.6f).trim();
             }
             default:
                 throw new IllegalArgumentException("Unknown sound: " + name);

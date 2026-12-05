@@ -21,7 +21,9 @@ import java.awt.Color;
  *   <li>PANORAMA: the game's title panorama, slowly turning, blurred and graded
  *       ({@link PanoramaBackdrop});</li>
  *   <li>MINIMAL: near black with two faint drifting lights, like the boot screen it follows;</li>
- *   <li>PLASMA (default): large soft fields of indigo, purple, magenta and orange flowing slowly
+ *   <li>PLASMA: large soft fields of indigo, purple, magenta and orange flowing slowly
+ *       (a shader with its own fixed palette);</li>
+ *   <li>NEBULA (default): a deep-sea fog of navy, teal and azure folding over itself very slowly
  *       (a shader with its own fixed palette).</li>
  * </ul>
  * Changing the style, from wherever (the main menu's switcher, the guide, a command), cross-fades
@@ -30,9 +32,9 @@ import java.awt.Color;
  * moves them. Anything that cannot be drawn (no shaders) falls back to MINIMAL.
  */
 public final class MenuBackdrop {
-    public static final int AURORA = 0, NIGHT = 1, PANORAMA = 2, MINIMAL = 3, PLASMA = 4;
-    public static final int COUNT = 5;
-    private static final String[] LABELS = {"Aurora", "Night", "Panorama", "Minimal", "Plasma"};
+    public static final int AURORA = 0, NIGHT = 1, PANORAMA = 2, MINIMAL = 3, PLASMA = 4, NEBULA = 5;
+    public static final int COUNT = 6;
+    private static final String[] LABELS = {"Aurora", "Night", "Panorama", "Minimal", "Plasma", "Nebula"};
     private static final float FADE_SECONDS = 0.6f;
     // LWJGL 2 only has these in ARBImaging; the values are core since OpenGL 1.4.
     private static final int GL_CONSTANT_ALPHA = 0x8003, GL_ONE_MINUS_CONSTANT_ALPHA = 0x8004;
@@ -54,16 +56,16 @@ public final class MenuBackdrop {
     private static int style() {
         try {
             HUD hud = Myau.moduleManager == null ? null : (HUD) Myau.moduleManager.modules.get(HUD.class);
-            int value = hud == null ? PLASMA : hud.menuBackground.getValue();
-            return value >= 0 && value < COUNT ? value : PLASMA;
+            int value = hud == null ? NEBULA : hud.menuBackground.getValue();
+            return value >= 0 && value < COUNT ? value : NEBULA;
         } catch (RuntimeException e) {
-            return PLASMA;
+            return NEBULA;
         }
     }
 
     /** Short English name of a style, for the main menu's switcher. */
     public static String label(int style) {
-        return style >= 0 && style < COUNT ? LABELS[style] : LABELS[PLASMA];
+        return style >= 0 && style < COUNT ? LABELS[style] : LABELS[NEBULA];
     }
 
     /** The style currently chosen. */
@@ -84,17 +86,23 @@ public final class MenuBackdrop {
     }
 
     /**
-     * Once per installation: configs from before PLASMA existed still hold the old default AURORA;
-     * move those to PLASMA so the new look shows up. A marker file keeps it from happening again,
-     * so choosing AURORA afterwards sticks. Call after the config has loaded.
+     * Once per installation, per new default: configs still holding an old default background move
+     * to the new one so the new look shows up (AURORA to PLASMA, then PLASMA to NEBULA). A marker
+     * file per step keeps each from happening again, so choosing the old one afterwards sticks.
+     * Call after the config has loaded.
      */
     public static void migrateDefault() {
-        java.io.File marker = new java.io.File("./config/Myau/", "plasma-migrated");
+        migrate("plasma-migrated", AURORA, PLASMA);
+        migrate("nebula-migrated", PLASMA, NEBULA);
+    }
+
+    private static void migrate(String markerName, int oldDefault, int newDefault) {
+        java.io.File marker = new java.io.File("./config/Myau/", markerName);
         if (marker.exists()) return;
         try {
             HUD hud = Myau.moduleManager == null ? null : (HUD) Myau.moduleManager.modules.get(HUD.class);
             if (hud == null) return;
-            if (hud.menuBackground.getValue() == AURORA) hud.menuBackground.setValue(PLASMA);
+            if (hud.menuBackground.getValue() == oldDefault) hud.menuBackground.setValue(newDefault);
             java.io.File dir = marker.getParentFile();
             if (dir != null) dir.mkdirs();
             marker.createNewFile();
@@ -162,6 +170,7 @@ public final class MenuBackdrop {
             if (style == AURORA) drawn = shader(GlassShaders.aurora(), opacity);
             else if (style == NIGHT) drawn = shader(GlassShaders.night(), opacity);
             else if (style == PLASMA) drawn = shader(GlassShaders.plasma(), opacity);
+            else if (style == NEBULA) drawn = shader(GlassShaders.nebula(), opacity);
             else if (style == PANORAMA) drawn = opacity >= 0.999f && PanoramaBackdrop.draw(width, height);
         } catch (RuntimeException e) {
             Myau.LOGGER.error("[Glass] menu background failed", e);
