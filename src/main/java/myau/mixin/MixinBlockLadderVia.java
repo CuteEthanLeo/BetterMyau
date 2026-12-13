@@ -4,7 +4,6 @@ import myau.via.ViaHooks;
 import myau.via.ViaModernFluidMovement;
 import net.minecraft.block.BlockLadder;
 import net.minecraft.block.state.IBlockState;
-import net.minecraft.client.Minecraft;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
 import net.minecraft.util.EnumFacing;
@@ -35,7 +34,9 @@ public abstract class MixinBlockLadderVia {
 
     @Unique
     private static AxisAlignedBB myau$modernLadderBox(World world, BlockPos pos, IBlockState state) {
-        if (world == null || !world.isRemote || !ViaHooks.nativeModernTerrainPhysics(Minecraft.getMinecraft().thePlayer)
+        // Ladders are three pixels thick since 1.9: on any 1.9+ server the legacy two-pixel box lets the
+        // player press 1/16 into the server's ladder, which servers and anticheats answer with a setback.
+        if (world == null || !world.isRemote || !ViaHooks.usesModernCollisionShapes()
                 || !(state.getBlock() instanceof BlockLadder)) return null;
         EnumFacing facing = state.getValue(BlockLadder.FACING);
         double[] b = ViaModernFluidMovement.ladderBounds(facing.getIndex(), pos.getX(), pos.getY(), pos.getZ());

@@ -121,6 +121,7 @@ public final class GlassTheme {
         myau.ui.glass.Anim.beginFrame(speed, animations);
         myau.ui.glass.GlassLight.frame();
         myau.ui.glass.VisualCheck.frame();
+        if (myau.dev.FilmShoot.ON) myau.dev.FilmShoot.frame();
         myau.ui.glass.Defer.run();
         myau.guide.GuideState.frame();
     }
